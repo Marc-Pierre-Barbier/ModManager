@@ -393,6 +393,9 @@ static bool parseConditionalInstalls(xmlNodePtr node, FOMod &fomod) {
 
 static void fomod_fix_case(FOMod &fomod, std::filesystem::path mod_dir) {
 	auto fix_path = [mod_dir](std::filesystem::path path) {
+		if(path.empty()) {
+			return path;
+		}
 		auto adapted = case_adapted_path(path.c_str(), mod_dir);
 		if(adapted) {
 			return *adapted;

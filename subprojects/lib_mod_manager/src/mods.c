@@ -321,7 +321,8 @@ static bool check_for_wrap(GFile * path_file, int appid) {
 	GDir * dir = g_dir_open(path, 0, NULL);
 
 	while ((filename = g_dir_read_name(dir))) {
-		if(g_str_has_suffix(filename, ".dll") || g_str_has_suffix(filename, ".exe")) {
+		g_autofree char * lower = g_ascii_strdown(filename, strlen(filename));
+		if(g_str_has_suffix(filename, ".dll") || g_str_has_suffix(filename, ".exe") || g_str_equal(lower, "fomod") == 0) {
 			return false;
 		}
 	}
