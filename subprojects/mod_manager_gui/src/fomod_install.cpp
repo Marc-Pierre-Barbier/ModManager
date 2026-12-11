@@ -1,7 +1,7 @@
 
 extern "C" {
 	#include <constants.h>
-	
+
 	#include <adwaita.h>
 	#include <stdio.h>
 	#include <sys/stat.h>
@@ -9,16 +9,16 @@ extern "C" {
 	#include <mods.h>
 	#include <steam.h>
 	#include <gtk/gtk.h>
-	
+
 	#include "gio/gio.h"
-	#include "mod_tab.h"
 	#include "file.h"
-	#include "game_tab.h"
-	#include "fomod_install.h"
 }
 
+#include "fomod_install.hpp"
+#include "mod_tab.hpp"
+#include "game_tab.hpp"
+
 #include <algorithm>
-#include <ranges>
 #include <filesystem>
 #include <vector>
 
@@ -143,7 +143,8 @@ static void popover_fomod_container(FOModGroup &group) {
 	GtkWidget * root = adw_toolbar_view_new();
 	GtkWidget *header = adw_header_bar_new();
 	adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(root), header);
-	const int WIDTH = 800;
+	const int WIDTH = 600;
+	gtk_window_set_default_size(GTK_WINDOW(dialog_window), WIDTH, WIDTH);
 
 	GtkWidget * left_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
 	gtk_widget_set_size_request(left_box, WIDTH*0.2, -1);
@@ -218,7 +219,7 @@ static void next_install_step() {
 static void last_install_step() {
 	//triggerd when there is no next step
 	fomod_process_cond_files(*current_fomod, flagList, pendingFileOperations);
-	
+
 	pendingFileOperations.reserve(current_fomod->required_install_files.size());
 	for(auto &file : current_fomod->required_install_files) {
 		pendingFileOperations.push_back(file);
@@ -320,7 +321,7 @@ error_t gui_fomod_installer(int modid) {
 		}
 	}
 
-	
+
 	auto details = mods_mod_details(appid, modid);
 	fs::path relative_fomod_file = fs::path(details.fomod_file);
 	g_list_free_full(mod_list, g_free);
