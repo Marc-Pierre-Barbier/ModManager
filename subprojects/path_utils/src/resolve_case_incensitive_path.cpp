@@ -1,16 +1,14 @@
-#include "case_adapted_path.hpp"
-#include "case_adapted_path.h"
+#include "resolve_case_incensitive_path.hpp"
 
-#include <string.h>
 #include <vector>
 #include <algorithm>
 
 namespace fs = std::filesystem;
 
-std::optional<fs::path> case_adapted_path(fs::path fspath, fs::path refrence_dir) {
+std::optional<std::filesystem::path> resolve_case_incensitive_path(std::filesystem::path case_insensitive_path, std::filesystem::path refrence_dir) {
 	std::vector<std::string> path;
 
-	fs::path badpath = fspath;
+	fs::path badpath = case_insensitive_path;
 	while(!badpath.empty() && badpath != "/" && badpath != ".") { //fail in precense of tailing sperators
 		auto name = badpath.filename();
 		if(!name.empty()) //handle tailing sperators
@@ -43,16 +41,3 @@ std::optional<fs::path> case_adapted_path(fs::path fspath, fs::path refrence_dir
 
 	return refrence_dir;
 }
-
-
-extern "C" {
-	char * case_adapted_path(const char * fspath, const char * refrence_dir) {
-		auto path = case_adapted_path(fs::path(fspath), fs::path(refrence_dir));
-		if(path) {
-			return strdup(path->c_str());
-		} else {
-			return nullptr;
-		}
-	}
-}
-

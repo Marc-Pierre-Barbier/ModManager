@@ -1,7 +1,5 @@
-#ifndef __MAIN_H__
-#define __MAIN_H__
-
-#define MODLIB_NAME "mod-manager"
+#pragma once
+#include <constants.hpp>
 //no function should ever be put here, only keep important macros and globals here
 
 //relative to home the url is not preprocessed so ../ might create some issues
@@ -23,7 +21,3 @@
 
 //File that contains the absolute path to the game executables, this allows the user to replace the executable used
 #define GAME_EXECUTABLE_FLAG_FILE "__GAME_EXECUTABLE__"
-
-//create a function to get it at runtime
-#define MODLIB_VERSION "0.4"
-#endif

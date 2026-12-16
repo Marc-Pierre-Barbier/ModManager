@@ -1,0 +1,337 @@
+#include <cassert>
+#include <fstream>
+#include <algorithm>
+#include <iostream>
+
+#include <file.hpp>
+#include "mods.hpp"
+#include "archives.hpp"
+#include <resolve_case_incensitive_path.hpp>
+#include <utility>
+
+#include "constants.hpp"
+
+#include "steam.hpp"
+
+//known directories that goes in the data subfolder
+constexpr std::array<std::string_view, 6> KNOWN_DATA_DIRECTORIES = {
+	"mesh", "textures", "scripts", "skse", "interface", "shader"
+};
+
+struct Mod {
+	int modId;
+	std::filesystem::path path;
+	std::string name;
+};
+
+[[nodiscard]] inline static std::optional<std::filesystem::path> mods_get_mod_install_fag_file(int appid, int mod_id) {
+	auto path = mods_get_mod_folder(appid, mod_id);
+	if(!path)
+		return std::nullopt;
+	return *path / INSTALLED_FLAG_FILE;
+}
+
+std::vector<std::filesystem::path> mods_list(int appid) {
+	const auto mod_folder = mods_get_mods_folder(appid);
+
+	std::vector<Mod> mods;
+
+	for(auto dir: std::filesystem::directory_iterator(mod_folder)) {
+		int modId = -1;
+		//TODO: remove order file
+		const auto mod_path = mod_folder / dir;
+		const auto mod_order = mod_folder / ORDER_FILE;
+
+		//get current oder
+		if(std::filesystem::exists(mod_order)) {
+			std::ifstream order(mod_order);
+			std::string line;
+			getline(order, line);
+			modId = atoi(line.c_str());
+		}
+
+		mods.emplace_back(
+			modId,
+			mod_path,
+			dir.path().filename().string()
+		);
+	}
+
+	std::ranges::sort(mods, [](const auto &a, const auto &b) {
+		if(a.modId == -1) return false;
+		if(b.modId == -1) return true;
+		return a.modId < b.modId;
+	});
+
+	std::vector<std::filesystem::path> mod_names;
+
+	for(const auto &mod : mods) {
+		auto mod_order = mod.path / ORDER_FILE;
+		mod_names.push_back(mod.name);
+
+		//Update order on disk
+		std::ofstream file(mod_order, std::ios_base::trunc);
+		file << std::to_string(mod.modId);
+	}
+
+	return mod_names;
+}
+
+
+bool mods_swap_place(int appid, int modIdA, int modIdB) {
+	auto home = get_home();
+	auto mod_folder = mods_get_mods_folder(appid);
+
+	auto list = mods_list(appid);
+
+	if(std::cmp_greater(std::max(modIdA, modIdB), list.size())) {
+		std::println(std::cerr, "Out of range modId\n");
+		return false;
+	}
+
+	auto pathA = mod_folder / list[modIdA] / ORDER_FILE;
+	auto pathB = mod_folder / list[modIdB] / ORDER_FILE;
+
+
+	std::ofstream streamA(pathA, std::ios_base::trunc);
+	std::ofstream streamB(pathB, std::ios_base::trunc);
+
+	if(!streamA.is_open() || !streamA.is_open()) {
+		std::println(std::cerr, "Error could not open order file\n");
+		return false;
+	}
+
+	//swap ids
+	streamA << modIdB;
+	streamB << modIdA;
+	return true;
+}
+
+mods_mod_detail mods_mod_details(const int appid, int modId) {
+	auto mods = mods_list(appid);
+	assert(std::cmp_greater(mods.size(), modId)); //TODO: error handling
+	const auto &mod = mods[modId];
+
+	auto mod_folder = mods_get_mods_folder(appid);
+	//TODO: safety
+	auto current_mod_path = *mods_get_mod_folder(appid, modId);
+
+	auto fomod_relative_path = std::filesystem::path("fomod") / "moduleconfig.xml";
+
+	auto current_mod_fomod_file = resolve_case_incensitive_path(fomod_relative_path, current_mod_path);
+	auto fomod_mod_name = mod / (mod.string() + "__FOMOD");
+	auto fomod_mod_folder = mod_folder / fomod_mod_name;
+
+	return {
+		.is_present = std::filesystem::exists(current_mod_path),
+		.is_fomod = current_mod_path.string().contains("_FOMOD"),
+		.fomod_file = current_mod_fomod_file,
+		.is_activated = mods_is_mod_installed(appid, modId),
+		.has_fomod_sibling = std::filesystem::exists(fomod_mod_folder)
+	};
+}
+
+
+bool mods_enable_mod(int appid, int modId) {
+	auto mods = mods_list(appid);
+
+	auto mod_folder = mods_get_mods_folder(appid);
+	auto modFlag = mods_get_mod_install_fag_file(appid, modId); // TODO: proper error handling
+	assert(modFlag.has_value());
+
+	if(!std::filesystem::exists(mod_folder)) {
+		// Log error => the mod simply doesn't exists
+		// maybe return an std::expected in the future
+		return false;
+	}
+
+	if(std::filesystem::exists(*modFlag)) {
+		//mod already enabled
+		return true;
+	}
+
+	//Create activated file
+	std::ofstream flag(*modFlag, std::ios_base::trunc);
+	return flag.is_open();
+}
+
+bool mods_disable_mod(int appid, int modId) {
+	auto mods = mods_list(appid);
+	auto mod_folder = mods_get_mods_folder(appid);
+	auto mod_flag = mods_get_mod_install_fag_file(appid, modId);
+	assert(mod_flag.has_value()); //TODO: proper error hadling
+
+	if(!std::filesystem::exists(mod_folder)) {
+		//mod not found
+		return false;
+	}
+
+	if(!std::filesystem::exists(*mod_flag)) {
+		//mod already disabled
+		return true;
+	}
+
+	if(!std::filesystem::remove(*mod_flag)) {
+		//could not disable the mod
+		return false;
+	}
+
+	return true;
+}
+
+bool mods_remove_mod(int appid, int modId) {
+	auto folder = mods_get_mod_folder(appid, modId);
+	if(folder)
+		return false;
+
+
+	//TODO: add system trash support ?
+	std::error_code err;
+	return std::filesystem::remove_all(*folder, err) != -1ul;
+}
+
+std::filesystem::path mods_get_mods_folder(int appid) {
+	return get_home() / MODLIB_WORKING_DIR / MOD_FOLDER_NAME / std::to_string(appid);
+}
+
+std::optional<std::filesystem::path> mods_get_mod_folder(int appid, int mod_id) {
+	auto mods_folder = mods_get_mods_folder(appid);
+	auto mods = mods_list(appid);
+
+	if(std::cmp_less_equal(mods.size(), mod_id)) {
+		std::println(std::cerr, "[warning]Mod not found\n");
+		return std::nullopt;
+	}
+	auto mod = mods[mod_id];
+
+	return mods_folder / mod;
+}
+
+static bool check_for_wrap(std::filesystem::path path, int appid) {
+	const int gameId = steam_game_id_from_app_id(appid);
+
+	std::string target(GAMES_MOD_TARGET[gameId]);
+	std::transform(target.begin(), target.end(), target.begin(), ::tolower);
+	auto data_dir = path / target;
+	if(std::filesystem::exists(data_dir))
+	{
+		return false; //is already properly wrapped
+	}
+
+	for(auto file_entry : std::filesystem::directory_iterator(data_dir)) {
+		auto filename = file_entry.path();
+
+		//These files are allways near the .exe, if we see them we assume we dont need to wrap the mod in a Data dir
+		if(std::ranges::ends_with(file_entry.path().string(), ".dll") ||
+			std::ranges::ends_with(file_entry.path().string(), "exe") ||
+			std::ranges::ends_with(file_entry.path().string(), "fomod")
+		) {
+			return false;
+		}
+	}
+
+	//default to wrap as it's what most mods expect
+	return true;
+}
+
+static bool check_for_unwrap(std::filesystem::path path_file, int appid) {
+	/* Some mods come with a single folder inside their archive these mods need to be unwraped */
+	const int gameId = steam_game_id_from_app_id(appid);
+	std::string target(GAMES_MOD_TARGET[gameId]);
+	std::transform(target.begin(), target.end(), target.begin(), ::tolower);
+
+	for(auto file_entry : std::filesystem::directory_iterator(path_file)) {
+		if(!std::filesystem::is_directory(file_entry)) {
+			continue;
+		}
+
+		auto filename = file_entry.path().filename().string();
+		for(auto dir : KNOWN_DATA_DIRECTORIES) {
+			if(filename == dir) {
+				return false; //need to be wrapped do not unwrap
+			}
+		}
+		if(filename == "fomod" || filename == target) {
+			return false; // everything we need is already here
+		}
+
+		return true;
+	}
+	//there is nothing..
+	return false;
+}
+
+bool mods_add_mod(std::filesystem::path filePath, int appId) {
+	if(!std::filesystem::exists(filePath)) {
+		std::println(std::cerr, "[warning]File not found");
+		return false;
+	}
+
+	auto config_folder = get_home() / MODLIB_WORKING_DIR;
+	if(!std::filesystem::create_directories(config_folder)) {
+		std::println(std::cerr, "[warning]Could not create mod folder");
+		return false;
+	}
+
+	auto archive_name = filePath.filename().string();
+
+	auto filename = filePath.stem();
+
+	auto outdir = config_folder / MOD_FOLDER_NAME / std::to_string(appId) / filename;
+	if(!std::filesystem::create_directories(outdir)) {
+		std::println(std::cerr, "[warning]Could not create output dir");
+		return false;
+	}
+
+	std::println(std::cout, "Adding mod, this process can be slow depending on your hardware");
+	int return_value = archive_deflate(filePath, outdir);
+	if(return_value != AR_ERR_OK) { //TODO: add more errors
+		std::println(std::cout, "Error occured during decompression");
+		return false;
+	}
+
+	auto tmp_dir = config_folder / MOD_FOLDER_NAME / std::to_string(appId) / "TMP";
+
+	try {
+		if(check_for_unwrap(outdir, appId)) { //TODO: test
+			std::filesystem::rename(outdir, tmp_dir);
+			auto wrapper_file = config_folder / MOD_FOLDER_NAME / std::to_string(appId) / "TMP" / filePath.stem();
+			std::filesystem::rename(wrapper_file, outdir);
+		}
+
+		//if we have know data files/directories at the root then we need to wrap into a Data directory
+		if(check_for_wrap(outdir, appId)) { //TODO: test
+			auto wraped_outdir = outdir / "data";
+			std::filesystem::rename(outdir, tmp_dir);
+			std::filesystem::create_directories(outdir);
+			std::filesystem::rename(tmp_dir, wraped_outdir);
+		}
+	} catch(std::exception&) {
+		//cleanup after failure
+		std::println(std::cerr, "Error triggered during the wrap process");
+		std::filesystem::remove_all(outdir);
+
+		if(std::filesystem::exists(tmp_dir)) {
+			if(!std::filesystem::remove_all(tmp_dir)) {
+				std::println(std::cerr, "[warning]Could not delete tmp dir");
+			}
+		}
+
+		return false;
+	}
+
+	if(std::filesystem::exists(tmp_dir)) {
+		if(!std::filesystem::remove_all(tmp_dir)) {
+			std::println(std::cerr, "[warning]Could not delete tmp dir");
+		}
+	}
+
+	return true;
+}
+
+[[nodiscard]] bool mods_is_mod_installed(int appid, int mod_id) {
+	auto flag = mods_get_mod_install_fag_file(appid, mod_id);
+	if(!flag)
+		return false;
+	return std::filesystem::exists(*flag);
+}

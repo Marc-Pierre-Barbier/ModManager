@@ -2,6 +2,8 @@
 
 #include <string>
 #include <vector>
+#include <optional>
+#include <filesystem>
 
 enum class GroupType { ONE_ONLY, ANY, AT_LEAST_ONE, AT_MOST_ONE, ALL, UNKNOWN };
 enum class TypeDescriptor { OPTIONAL, MAYBE_USABLE, NOT_USABLE, REQUIRED, RECOMMENDED, UNKNOWN };
@@ -26,7 +28,7 @@ struct FOModCondFile {
 
 struct FOModPlugin {
 	std::string description;
-	std::string image;
+	std::optional<std::filesystem::path> image;
 	std::vector<FOModFlag> flags;
 	std::vector<FOModFile> files;
 	TypeDescriptor type;

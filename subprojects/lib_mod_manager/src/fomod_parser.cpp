@@ -1,6 +1,6 @@
 #include "fomod.hpp"
 #include "fomodTypes.hpp"
-#include <case_adapted_path.hpp>
+#include <resolve_case_incensitive_path.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -35,8 +35,9 @@ std::optional<std::string> xmlNodeGetContentString(const xmlNode *cur) {
 	return ret;
 }
 
-void xml_fix_path(std::string &path) {
+std::string xml_fix_path(std::string path) {
 	std::replace(path.begin(), path.end(), '\\', '/');
+	return path;
 }
 
 
@@ -121,8 +122,8 @@ static bool parseGroupFiles(FOModPlugin &plugin, xmlNodePtr node_element) {
 
 		FOModFile &file = plugin.files.emplace_back();
 
-		file.destination = *xmlGetProp(file_node, "destination");
-		file.source = *xmlGetProp(file_node, "source");
+		file.destination = xml_fix_path(*xmlGetProp(file_node, "destination"));
+		file.source = xml_fix_path(*xmlGetProp(file_node, "source"));
 
 		//TODO: test if it's a number
 		auto priority = xmlGetProp(file_node, "priority");
@@ -140,7 +141,8 @@ static bool parseNodeElement(FOModPlugin &plugin, xmlNodePtr node_element) {
 	if(str_equal(node_element->name, "description")) {
 		plugin.description = *xmlNodeGetContentString(node_element);
 	} else if(str_equal(node_element->name, "image")) {
-		plugin.image = *xmlGetProp(node_element, "path");
+		auto path = *xmlGetProp(node_element, "path");
+		plugin.image = xml_fix_path(path);
 	} else if(str_equal(node_element->name, "conditionFlags")) {
 		return parse_condition_flags(plugin, node_element);
 	} else if(str_equal(node_element->name, "files")) {
@@ -184,14 +186,14 @@ static bool parseNodeElement(FOModPlugin &plugin, xmlNodePtr node_element) {
 			g_warning("error in fomod_parser.cpp:%d\n", __LINE__);
 			return false;
 		}
-	
+
 		for (xmlNodePtr required_flagsNode = dependency_node->children;required_flagsNode != NULL; required_flagsNode = required_flagsNode->next) {
 			if(!xml_validate_node(&required_flagsNode, true, {"flagDependency"})) {
 				g_warning("error in fomod_parser.cpp:%d\n", __LINE__);
 				return false;
 			}
 			if(required_flagsNode == NULL)break;
-	
+
 			std::string name = *xmlGetProp(required_flagsNode, "flag");
 			std::string value = *xmlGetProp(required_flagsNode, "value");
 			step.required_flags.emplace_back(name, value);
@@ -223,7 +225,7 @@ static GroupType get_group_type(std::string type) {
 		option_order = "Ascending";
 	}
 	step.option_order = fomod_get_order(*option_order);
-	
+
 	for(xmlNodePtr xml_group = node->children;xml_group != NULL; xml_group = xml_group->next) {
 		if(!xml_validate_node(&xml_group, true, {"group"})) {
 			//TODO: handle error
@@ -262,7 +264,7 @@ static GroupType get_group_type(std::string type) {
 			FOModPlugin &plugin = group.plugins.emplace_back();
 			plugin.name = *xmlGetProp(current_plugin, "name");
 
-		
+
 			for(xmlNodePtr nodeElement = current_plugin->children; nodeElement != NULL; nodeElement = nodeElement->next) {
 				if(!parseNodeElement(plugin, nodeElement) != EXIT_SUCCESS)
 					return false;
@@ -326,8 +328,8 @@ static bool parseFiles(xmlNodePtr node, FOModCondFile &cond_file) {
 			break;
 
 		FOModFile &file = cond_file.files.emplace_back();
-		file.source = *xmlGetProp(filesNode, "source");
-		file.destination = *xmlGetProp(filesNode, "destination");
+		file.source = xml_fix_path(*xmlGetProp(filesNode, "source"));
+		file.destination = xml_fix_path(*xmlGetProp(filesNode, "destination"));
 		file.priority = 0;
 		file.isFolder = xmlStrcmp(filesNode->name, (xmlChar *) "folder") == 0;
 	}
@@ -350,7 +352,7 @@ static bool parseConditionalInstalls(xmlNodePtr node, FOMod &fomod) {
 		printf("parsing error: fomod_parser.cpp:%d for node %s\n", __LINE__, current_pattern->name);
 		return false;
 	}
-	
+
 	for(;current_pattern != NULL; current_pattern = current_pattern->next) {
 		if(!xml_validate_node(&current_pattern, true, {"pattern"})) {
 			printf("parsing error: fomod_parser.cpp:%d for node %s\n", __LINE__, current_pattern->name);
@@ -385,18 +387,18 @@ static bool parseConditionalInstalls(xmlNodePtr node, FOMod &fomod) {
 					return false;
 				}
 			}
-			
+
 		}
 	}
 	return true;
 }
 
 static void fomod_fix_case(FOMod &fomod, std::filesystem::path mod_dir) {
-	auto fix_path = [mod_dir](std::filesystem::path path) {
+	auto fix_path = [mod_dir](const std::filesystem::path &path) {
 		if(path.empty()) {
 			return path;
 		}
-		auto adapted = case_adapted_path(path.c_str(), mod_dir);
+		auto adapted = resolve_case_incensitive_path(path.c_str(), mod_dir);
 		if(adapted) {
 			return *adapted;
 		}
@@ -404,19 +406,16 @@ static void fomod_fix_case(FOMod &fomod, std::filesystem::path mod_dir) {
 	};
 
 	for(auto &file : fomod.required_install_files) {
-		xml_fix_path(file.source);
-		xml_fix_path(file.destination);
 		file.source = fix_path(file.source);
 	}
 
 	for(auto &step : fomod.steps) {
 		for(auto &group : step.groups) {
 			for(auto &plugin : group.plugins) {
-				xml_fix_path(plugin.image);
-				plugin.image = fix_path(plugin.image);
+				if(plugin.image.has_value()) {
+					plugin.image = fix_path(*plugin.image);
+				}
 				for(auto &file : plugin.files) {
-					xml_fix_path(file.source);
-					xml_fix_path(file.destination);
 					file.source = fix_path(file.source);
 				}
 			}
@@ -506,8 +505,8 @@ std::optional<std::shared_ptr<FOMod>> fomod_parse(std::filesystem::path fomod_fi
 				if(required_install_file == NULL) break;
 
 				auto &file = fomod->required_install_files.emplace_back();
-				file.source = *xmlGetProp(required_install_file, "source");
-				file.destination = *xmlGetProp(required_install_file, "destination");
+				file.source = xml_fix_path(*xmlGetProp(required_install_file, "source"));
+				file.destination = xml_fix_path(*xmlGetProp(required_install_file, "destination"));
 				file.isFolder = str_equal(required_install_file->name, "folder");
 				//minimum priority so that it get installed first and everything can override it
 				file.priority = std::numeric_limits<int>::min();

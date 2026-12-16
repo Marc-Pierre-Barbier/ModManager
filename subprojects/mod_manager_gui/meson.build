@@ -1,6 +1,6 @@
 project('mod_manager_gui', [ 'cpp' ],
 	default_options : [
-		'cpp_std=c++2a,c++23'
+		'cpp_std=c++23'
 	],
 )
 

@@ -1,14 +1,10 @@
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
-#include <ranges>
-#include <steam.h>
+#include <steam.hpp>
 #include <deploy.hpp>
-#include <vector>
 #include <cstdlib>
-extern "C" {
-	#include <game_executables.h>
-}
+#include <game_executables.hpp>
 
 //This is ugly i dont like it
 //TODO: clean
@@ -69,12 +65,10 @@ int main(int argc, char **argv) {
 	auto target = get_deploy_target(appid);
 
 	//no auto memory management
-	auto game_executable_c = get_game_executable(appid);
-	std::string game_executable = game_executable_c;
-	free(game_executable_c);
+	auto game_executable = get_game_executable(appid);
 
 	auto new_path = replace_path_at_common(steam_game_path, target);
-	new_path.replace_filename(game_executable);
+	new_path.replace_filename(game_executable->c_str());
 
 	std::vector<const char *> child_args;
 	child_args.reserve(args.size() + 1); //add 1 for the nullptr terminator

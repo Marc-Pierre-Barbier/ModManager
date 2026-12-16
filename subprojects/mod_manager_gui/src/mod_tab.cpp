@@ -2,11 +2,10 @@
 #include <peel/GObject/GObject.h>
 #include <peel/Adw/Adw.h>
 
-extern "C" {
-	#include <steam.h>
-	#include <mods.h>
-}
-
+#include <iostream>
+#include <print>
+#include <steam.hpp>
+#include <mods.hpp>
 #include "fomod_install.hpp"
 #include "mod_tab.hpp"
 #include "game_tab.hpp"
@@ -15,56 +14,70 @@ extern "C" {
 using namespace peel;
 
 FloatPtr<Adw::Bin> mod_tab_widget;
-static GList * mods = NULL;
-static GtkListBox * mod_box = NULL;
+static std::vector<std::filesystem::path> mods;
 
-static gboolean on_mod_toggled(gboolean state, const char * mod_name) {
-	const int mod_id = g_list_index(mods, mod_name);
+static bool on_mod_toggled(bool state, const char * mod_name) {
+	auto index = std::ranges::find(mods, mod_name);
+	if(index == mods.end()) {
+		return state;
+	}
 
-	error_t err;
+	auto mod_id = static_cast<int>(mods.begin() - index);
 	if(state)
-		err = mods_enable_mod(GAMES_APPIDS[current_game], mod_id);
-	else
-		err = mods_disable_mod(GAMES_APPIDS[current_game], mod_id);
-
-	return err == ERR_FAILURE;
+		return mods_enable_mod(GAMES_APPIDS[current_game], mod_id);
+	return mods_disable_mod(GAMES_APPIDS[current_game], mod_id);
 }
 
-static void on_fomod_install(gpointer user_data) {
-	const int mod_id = g_list_index(mods, user_data);
-	error_t err = gui_fomod_installer(mod_id);
-	if(err != ERR_SUCCESS) {
+static void on_fomod_install(const char * mod_name) {
+	auto index = std::ranges::find(mods, mod_name);
+	if(index == mods.end()) {
+		return;
+	}
+
+	auto mod_id = static_cast<int>(index - mods.begin());
+	if(!gui_fomod_installer(mod_id)) {
 		//TODO: error popup
-		printf("Error while starting install fomod %d\n", mod_id);
+		std::println(std::cerr, "[error]Error while starting install fomod {}", mod_id);
 	}
 }
 
-static void on_mod_deleted(gpointer user_data) {
-	const int mod_id = g_list_index(mods, user_data);
-	error_t err = mods_remove_mod(GAMES_APPIDS[current_game], mod_id);
-	if(err != ERR_SUCCESS) {
+static void on_mod_deleted(const char * mod_name) {
+	auto index = std::ranges::find(mods, mod_name);
+	if(index == mods.end()) {
+		return;
+	}
+
+	auto mod_id = static_cast<int>(index - mods.begin());
+	if(!mods_remove_mod(GAMES_APPIDS[current_game], mod_id)) {
 		//TODO: error popup
-		printf("error during mod removed modid: %d\n", mod_id);
+		std::println(std::cerr, "error during mod removed modid: %d\n", mod_id);
 	} else {
 		mod_tab_generate_ui();
 	}
 }
 
 static void on_mod_up(const char * mod_name) {
-	const int mod_id = g_list_index(mods, mod_name);
-	error_t err = mods_swap_place(GAMES_APPIDS[current_game], mod_id, mod_id - 1);
-		if(err != ERR_SUCCESS) {
+	auto index = std::ranges::find(mods, mod_name);
+	if(index == mods.end()) {
+		return;
+	}
+
+	auto mod_id = static_cast<int>(index - mods.begin());
+	if(!mods_swap_place(GAMES_APPIDS[current_game], mod_id, mod_id - 1)) {
 		//TODO: error popup
-		printf("err %d\n", mod_id);
 	} else {
 		mod_tab_generate_ui();
 	}
 }
 
 static void on_mod_down(const char * mod_name) {
-	const int mod_id = g_list_index(mods, mod_name);
-	error_t err = mods_swap_place(GAMES_APPIDS[current_game], mod_id, mod_id + 1);
-		if(err != ERR_SUCCESS) {
+	auto index = std::ranges::find(mods, mod_name);
+	if(index == mods.end()) {
+		return;
+	}
+
+	auto mod_id = static_cast<int>(index - mods.begin());
+	if(!mods_swap_place(GAMES_APPIDS[current_game], mod_id, mod_id + 1)) {
 		//TODO: error popup
 		printf("err %d\n", mod_id);
 	} else {
@@ -72,8 +85,8 @@ static void on_mod_down(const char * mod_name) {
 	}
 }
 
-static FloatPtr<Adw::ActionRow> create_mod_row(int mod_id, char * mod_name, bool first, bool last) {
-	mods_mod_detail_t details = mods_mod_details(GAMES_APPIDS[current_game], mod_id);
+static FloatPtr<Adw::ActionRow> create_mod_row(int mod_id, std::string mod_name, bool first, bool last) {
+	mods_mod_detail details = mods_mod_details(GAMES_APPIDS[current_game], mod_id);
 
 	if(details.has_fomod_sibling)
 		return {};
@@ -84,12 +97,12 @@ static FloatPtr<Adw::ActionRow> create_mod_row(int mod_id, char * mod_name, bool
 	if(details.is_fomod) {
 		mod_row->set_subtitle("This is a fomod mod");
 		//todo: replace with smart pointer
-		g_autofree char * cut_name = strdup(mod_name);
+		g_autofree char * cut_name = strdup(mod_name.c_str());
 		//cut the string before the __FOMOD
 		cut_name[strlen(cut_name) - 7] = '\0';
 		mod_row->set_title(cut_name);
 	} else {
-		mod_row->set_title(mod_name);
+		mod_row->set_title(mod_name.c_str());
 	}
 
 	auto enable_switch = Gtk::Switch::create();
@@ -97,14 +110,14 @@ static FloatPtr<Adw::ActionRow> create_mod_row(int mod_id, char * mod_name, bool
 	enable_switch->set_active(details.is_activated);
 	enable_switch->set_state(details.is_activated);
 	enable_switch->connect_state_set([=](Gtk::Switch*, gboolean state){
-		return on_mod_toggled(state, mod_name);
+		return on_mod_toggled(state, mod_name.c_str());
 	});
 
 	auto remove_button = Gtk::Button::create();
 	remove_button->set_icon_name("user-trash-symbolic");
 	remove_button->set_valign(Gtk::Align::CENTER);
 	remove_button->connect_clicked([=](peel::Gtk::Button*){
-		on_mod_deleted(mod_name);
+		on_mod_deleted(mod_name.c_str());
 	});
 
 	auto button_box = Gtk::Box::create(Gtk::Orientation::HORIZONTAL, 12);
@@ -119,7 +132,7 @@ static FloatPtr<Adw::ActionRow> create_mod_row(int mod_id, char * mod_name, bool
 	up_down_button_box->append(up_button->cast<Gtk::Widget>());
 	up_button->set_valign(Gtk::Align::CENTER);
 	up_button->connect_clicked([=](peel::Gtk::Button*){
-		on_mod_up(mod_name);
+		on_mod_up(mod_name.c_str());
 	});
 	if(first) {
 		up_button->set_sensitive(false);
@@ -130,36 +143,34 @@ static FloatPtr<Adw::ActionRow> create_mod_row(int mod_id, char * mod_name, bool
 	up_down_button_box->append(down_button->cast<Gtk::Widget>());
 	down_button->set_valign(Gtk::Align::CENTER);
 	down_button->connect_clicked([=](peel::Gtk::Button*){
-		on_mod_down(mod_name);
+		on_mod_down(mod_name.c_str());
 	});
-	g_signal_connect(down_button, "clicked", G_CALLBACK(on_mod_down), mod_name);
 	if(last) {
 		down_button->set_sensitive(false);
 	}
 
 	button_box->append(up_down_button_box->cast<Gtk::Widget>());
 
-	if(details.has_fomodfile) {
+	if(details.fomod_file.has_value()) {
 		auto fomod_button = Gtk::Button::create();
 		fomod_button->set_icon_name("document-properties-symbolic");
 		button_box->prepend(fomod_button->cast<Gtk::Widget>());
 		fomod_button->set_valign(Gtk::Align::CENTER);
 		fomod_button->connect_clicked([=](peel::Gtk::Button*){
-			on_fomod_install(mod_name);
+			on_fomod_install(mod_name.c_str());
 		});
 	}
 	mod_row->add_suffix(button_box);
 	return mod_row;
 }
 
-static void on_file_chooser_open_add_mod(peel::GObject::Object * source_object, Gio::AsyncResult *res) {
+void on_file_chooser_open_add_mod(peel::GObject::Object * source_object, Gio::AsyncResult *res) {
 	auto file = source_object->cast<Gtk::FileDialog>()->open_finish(res, nullptr);
 	if(file == NULL)
 		return;
 
 	//TODO: add popup while it is loading, as the waitpid causes freezes
-	error_t err = ERR_FAILURE; //TODO: mods_add_mod(file, GAMES_APPIDS[current_game]);
-	if(err != ERR_SUCCESS) {
+	if(!mods_add_mod(file->get_path().c_str(), GAMES_APPIDS[current_game])) {
 		//TODO: error popup
 		printf("err could not add file\n");
 	} else {
@@ -169,7 +180,7 @@ static void on_file_chooser_open_add_mod(peel::GObject::Object * source_object, 
 
 static void open_add_mod_file_choser(peel::Gtk::Button *) {
 	auto dialog = Gtk::FileDialog::create();
-	//dialog->open(window, nullptr, on_file_chooser_open_add_mod);
+	dialog->open(window, nullptr, [](peel::GObject::Object * source_object, Gio::AsyncResult *res){on_file_chooser_open_add_mod(source_object, res);});
 }
 
 void mod_tab_generate_ui() {
@@ -183,10 +194,6 @@ void mod_tab_generate_ui() {
 		status_page->set_icon_name("dialog-error-symbolic");
 		mod_tab_widget->set_child(status_page->cast<Gtk::Widget>());
 		return;
-	}
-
-	if(mods != NULL) {
-		g_list_free_full(mods, free);
 	}
 
 	mods = mods_list(GAMES_APPIDS[current_game]);
@@ -225,21 +232,12 @@ void mod_tab_generate_ui() {
 	mod_box_wrap->append(mod_box->cast<Gtk::Widget>());
 
 	mods = mods_list(GAMES_APPIDS[current_game]);
-	GList * mods_iterator = mods;
-	int index = 0;
-	GList * prev_it = NULL;
-	while(mods_iterator != NULL) {
-		GList * next_it = g_list_next(mods_iterator);
-		char * mod_name = (char *)mods_iterator->data;
-
-		auto mod_row = create_mod_row(index, mod_name, prev_it == NULL, next_it == NULL);
+	for(size_t i = 0; i < mods.size(); i++) {
+		auto mod_row = create_mod_row(i, mods[i].string(), i == 0, i == mods.size() - 1);
 		if(mod_row != NULL) {
 			mod_box->append(mod_row);
 		} else {
-			g_info("ignoring mod %s since it has a fomod sibling\n", mod_name);
+			std::println(std::cout, "[info]ignoring mod {} since it has a fomod sibling\n", mods[i].string());
 		}
-		index++;
-		prev_it = mods_iterator;
-		mods_iterator = next_it;
 	}
 }

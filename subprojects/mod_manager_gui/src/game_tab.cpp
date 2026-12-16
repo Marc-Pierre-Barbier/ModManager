@@ -1,10 +1,7 @@
 #include <peel/Gtk/Gtk.h>
 #include <peel/Adw/Adw.h>
 
-extern "C" {
-	#include <steam.h>
-}
-
+#include <steam.hpp>
 #include <deploy.hpp>
 #include "game_tab.hpp"
 #include "tabs.hpp"
@@ -15,7 +12,7 @@ using namespace peel;
 
 int current_game = -1;
 static int appid = 0;
-static GHashTable * gamePaths;
+static std::unordered_map<int, std::filesystem::path> * gamePaths;
 
 constexpr const char * ICON_NAME_STOP = "media-playback-stop-symbolic";
 constexpr const char * ICON_NAME_START = "media-playback-start-symbolic";
@@ -37,7 +34,7 @@ static void on_deploy(Gtk::Window * window) {
 }
 
 static void on_undeploy(Gtk::Window * window) {
-	if(_undeploy(appid) == ERR_SUCCESS) {
+	if(undeploy(appid)) {
 		start_button->set_icon_name(ICON_NAME_START);
 	}
 }
@@ -56,21 +53,20 @@ static void row_selected (peel::Gtk::ListBox*, Gtk::ListBoxRow* row, Gtk::Window
 		return;
 	}
 
-	GList * gamesIds = g_hash_table_get_keys(gamePaths);
 	const int index = row->get_index();
-	current_game = *(int *)g_list_nth_data(gamesIds, index);
+	auto entry = gamePaths->begin(index);
+	current_game = entry->first;
 	appid = GAMES_APPIDS[current_game];
 
 	//enable the button
-	bool status;
-	error_t err = _is_deployed(appid, &status);
-	if(err != ERR_SUCCESS) {
+	auto status = is_deployed(appid);
+	if(!status.has_value()) {
 		g_error("No button");
 		//TODO: error handling
 		start_button->set_icon_name("edit-delete-symbolic");
 		start_button->set_sensitive(false);
 	} else {
-		if(status) {
+		if(*status) {
 			start_button->set_icon_name("media-playback-stop-symbolic");
 		} else {
 			start_button->set_icon_name("media-playback-start-symbolic");
@@ -81,19 +77,20 @@ static void row_selected (peel::Gtk::ListBox*, Gtk::ListBoxRow* row, Gtk::Window
 
 	//regenerate uis.
 	reload_tabs();
-	g_list_free(gamesIds);
 }
 
 FloatPtr<Gtk::Box> game_tab_generate_ui(Gtk::Window * window) {
 	auto body = Gtk::Box::create(Gtk::Orientation::VERTICAL, 10);
-	error_t status = steam_search_games(&gamePaths);
-	int table_size = g_hash_table_size(gamePaths);
-	if(status == ERR_FAILURE) {
+	auto gamepath_opt = steam_search_games();
+	if(!gamepath_opt.has_value()) {
 		auto alert = Gtk::AlertDialog::create("Could not find your game library");
 		alert->show(window);
 		window->present();
-		return {};
-	} else if(table_size == 0) {
+		return nullptr;
+	}
+	gamePaths = *gamepath_opt;
+
+	if(gamePaths->empty()) {
 		auto alert = Gtk::AlertDialog::create("Could not find any compatible game");
 		alert->show(window);
 		window->present();
@@ -115,20 +112,10 @@ FloatPtr<Gtk::Box> game_tab_generate_ui(Gtk::Window * window) {
 		row_selected(box, row, window);
 	});
 
-	GList * gamesIds = g_hash_table_get_keys(gamePaths);
-	GList * gameIdsIterator = gamesIds;
-	while(gameIdsIterator != NULL) {
-		const int gameIndex = *(int*)gameIdsIterator->data;
-
+	for(auto game = gamePaths->begin(); game != gamePaths->end(); game++) {
 		auto row = Adw::ActionRow::create();
-		row->set_title(GAMES_NAMES[gameIndex]);
+		row->set_title(GAMES_NAMES[game->first].data());
 		list_box->append(row->cast<Gtk::Widget>());
-		gameIdsIterator = g_list_next(gameIdsIterator);
 	}
-
-	g_list_free(gamesIds);
-	//TODO: memory deallocation
-	//g_hash_table_destroy(gamePaths);
-
 	return body;
 }

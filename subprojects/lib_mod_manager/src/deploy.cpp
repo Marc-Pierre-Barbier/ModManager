@@ -1,25 +1,23 @@
 #include <optional>
-extern "C" {
-	#include <stdio.h>
-	#include <stdlib.h>
-	#include <sys/mount.h>
-	#include <sys/stat.h>
-	#include <sys/wait.h>
-	#include <unistd.h>
-	#include <glib.h>
-	
-	#include <errorType.h>
-	#include <steam.h>
-	#include <constants.h>
-	#include "mods.h"
-}
 
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "constants.hpp"
+#include "file.hpp"
+#include "mods.hpp"
+#include <steam.hpp>
 #include "overlayfs.hpp"
 #include "deploy.hpp"
 
 #include <string>
 #include <vector>
 #include <filesystem>
+#include <iostream>
 
 namespace fs = std::filesystem;
 
@@ -27,7 +25,7 @@ std::optional<bool> is_deployed(int appid) {
 	auto path = get_deploy_target(appid);
 	pid_t pid = fork();
 	if(pid == -1) {
-		g_error("Failed to fork");
+		std::println(std::cerr, "[error]Failed to fork");
 	}
 
 	if(pid == 0) {
@@ -37,53 +35,51 @@ std::optional<bool> is_deployed(int appid) {
 		int value;
 		waitpid(pid, &value, 0);
 		if(value == EIO) {
-			return ERR_FAILURE;
+			return std::nullopt;;
 		} else if(value == 0) {
-			return TRUE;
+			return true;
 		} else {
-			return FALSE;
+			return false;
 		}
 	}
 
 	return std::nullopt;
 }
 
-error_t undeploy(int appid) {
+bool undeploy(int appid) {
 	auto appid_str = std::to_string(appid);
 	fs::path path = fs::temp_directory_path() / MODLIB_NAME / appid_str;
 
 	pid_t pid = fork();
 	if(pid == -1) {
-		g_error("Failed to fork");
-		return ERR_FAILURE;
+		std::println(std::cerr, "[error]Failed to fork");
+		return false;
 	}
 	if(pid == 0) {
 		//lazy unmount for more reliability
 		execl("/usr/bin/fusermount", "fusermount", "-uz", path.c_str(), NULL);
-		g_error("failed to run fusermount");
+		std::println(std::cerr, "[error]failed to run fusermount");
 	}
 
 	int value;
 	waitpid(pid, &value, 0);
 	if(value == 0)
-		return ERR_SUCCESS;
-	return ERR_FAILURE;
+		return true;
+	return false;
 }
 
 static std::vector<std::filesystem::path> list_overlay_dirs(const int appid, fs::path game_folder) {
-	auto appid_str = std::to_string(appid);
-	fs::path mod_folder = fs::path(g_get_home_dir()) / MODLIB_WORKING_DIR / MOD_FOLDER_NAME / appid_str;
+	fs::path mod_folder = mods_get_mods_folder(appid);
 
-	GList * mods = mods_list(appid);
+	auto mods = mods_list(appid);
 	//probably over allocating but this doesn't matter that much
 	// +2 since we add the game folder
 	std::vector<std::filesystem::path> mods_to_install;
-	mods_to_install.reserve(g_list_length(mods) + 1);
+	mods_to_install.reserve(mods.size() + 1);
 
-	GList * iterator = mods;
-	for(;iterator != NULL; iterator = g_list_next(iterator)) {
-		const char * mod_name = (char *)iterator->data;
-		fs::path mod_path = mod_folder / mod_name;
+	auto iterator = mods;
+	for(auto mod : mods) {
+		fs::path mod_path = mod_folder / mod;
 
 		//if the mod is not marked to be deployed then don't
 		if(!fs::exists(mod_path / INSTALLED_FLAG_FILE)) {
@@ -97,7 +93,6 @@ static std::vector<std::filesystem::path> list_overlay_dirs(const int appid, fs:
 	//const char * data = "lowerdir=gameFolder,gameFolder2,gameFolder3..."
 	mods_to_install.push_back(game_folder);
 
-	g_list_free_full(mods, g_free);
 	return mods_to_install;
 }
 
@@ -108,22 +103,14 @@ fs::path get_deploy_target(int appid) {
 DeploymentErrors deploy(int appid) {
 	auto appid_str = std::to_string(appid);
 
-	const char * home_path = g_get_home_dir();
 
-	GFile * game_folder_gfile =  steam_get_game_folder_path(appid);
-	g_autofree char * game_folder_str = g_file_get_path(game_folder_gfile);
-	fs::path game_folder = game_folder_str;
-
-	if(game_folder_gfile == NULL) {
+	auto game_folder =  steam_get_game_folder_path(appid);
+	if(!game_folder.has_value()) {
 		return DeploymentErrors::GAME_NOT_FOUND;
 	}
 
-	if(!g_file_query_exists(game_folder_gfile, NULL)) {
-		return DeploymentErrors::GAME_NOT_FOUND;
-	}
-
-	auto overlay_dirs = list_overlay_dirs(appid, game_folder);
-	fs::path game_upper_dir = fs::path(home_path) / MODLIB_WORKING_DIR / GAME_UPPER_DIR_NAME / appid_str.c_str();
+	auto overlay_dirs = list_overlay_dirs(appid, *game_folder);
+	fs::path game_upper_dir = get_home() / MODLIB_WORKING_DIR / GAME_UPPER_DIR_NAME / appid_str.c_str();
 
 	if(!fs::exists(game_upper_dir))
 		fs::create_directories(game_upper_dir);
@@ -139,37 +126,12 @@ DeploymentErrors deploy(int appid) {
 	case OverlayErrors::SUCCESS:
 		return DeploymentErrors::OK;
 	case OverlayErrors::FAILURE:
-		g_warning("Mount failure");
+		std::println(std::cerr, "[warning]Mount failure");
 		return DeploymentErrors::CANNOT_MOUNT;
 	case OverlayErrors::NOT_INSTALLED:
-		g_warning("Modfs is missing");
+		std::println(std::cerr, "[warning]Modfs is missing");
 		return DeploymentErrors::MODFS_NOT_INSTALLED;
 	default:
 		return DeploymentErrors::BUG;
 	}
-}
-
-//TO remove once meson has good rust crates support
-extern "C" {
-	cDeploymentErrors_t _deploy(int appid) {
-		return (cDeploymentErrors_t)deploy(appid);
-	}
-
-	error_t _undeploy(int appid) {
-		return (error_t)undeploy(appid);
-	}
-	
-	error_t _is_deployed(int appid, bool * status) {
-		auto deploy = is_deployed(appid);
-		if(!deploy) {
-			return ERR_FAILURE;
-		}
-		*status = *deploy;
-		return ERR_SUCCESS;
-	};
-
-	char * _get_deploy_target(int appid) {
-		auto target = get_deploy_target(appid);
-		return strdup(target.c_str());
-	};
 }

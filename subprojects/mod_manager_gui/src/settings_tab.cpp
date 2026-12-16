@@ -1,14 +1,9 @@
-extern "C" {
-	#include <game_executables.h>
-	#include <steam.h>
-}
-
+#include <game_executables.hpp>
+#include <steam.hpp>
 #include "settings_tab.hpp"
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include "errorType.h"
 #include "game_tab.hpp"
+#include <iostream>
+#include <print>
 
 #include <peel/Gtk/Gtk.h>
 #include <peel/Gio/Gio.h>
@@ -29,37 +24,33 @@ FloatPtr<Adw::Bin> settings_tab_widget;
 
 static void open_mygames_handler(peel::Gtk::Button* dropdown) {
 	//TODO: optimize this i hate it or at least wrap it in the lib
-	GHashTable * library_paths;
-	error_t status = steam_search_games(&library_paths);
-	if(status == ERR_FAILURE) {
+	auto library_paths = steam_search_games();
+	if(!library_paths.has_value()) {
 		return;
 	}
 
-	const char * steam_library = reinterpret_cast<char *>(g_hash_table_lookup(library_paths, &current_game));
-	g_autofree char * load_order_path = g_build_filename(steam_library, GAMES_PREFIX_DIR[current_game], "drive_c", "users", "steamuser", "Documents", "My Games", NULL);
-	g_autofree char * command = g_strjoin("", "xdg-open '", load_order_path, "'", NULL);
+	auto steam_library = library_paths.value()->at(current_game);
+	auto load_order_path = steam_library / GAMES_PREFIX_DIR[current_game] / "drive_c" / "users" / "steamuser" / "Documents" / "My Games";
+	auto command = "xdg-open '" + load_order_path.string() + "'";
 	if(fork() == 0) {
-		system(command);
+		system(command.c_str());
 		exit(EXIT_FAILURE);
 	}
 }
 
-static void executable_dropdown_handler(GtkWidget * dropdown) {
-	const int index = gtk_drop_down_get_selected(GTK_DROP_DOWN(dropdown));
-	GList * executables = NULL;
-	error_t err = list_game_executables(GAMES_APPIDS[current_game], &executables);
-	if(err == ERR_FAILURE) {
-		g_error("Failed to fetch executables\n");
+static void executable_dropdown_handler(peel::GObject::Object * dropdown, peel::GObject::ParamSpec* spec) {
+	if(spec->get_name() != std::string_view("selected"))
+		return;
+	const auto index = dropdown->cast<Gtk::DropDown>()->get_selected();
+	auto executables = list_game_executables(GAMES_APPIDS[current_game]);
+	if(!executables) {
+		std::println(std::cerr, "[error]Failed to fetch executables");
 		return;
 	}
 
-	const char * current_executable = reinterpret_cast<char *>(g_list_nth(executables, index)->data);
-	err = set_game_executable(GAMES_APPIDS[current_game], current_executable);
-	if(err == ERR_FAILURE)
-		g_error("Failed to set executables\n");
-
-	g_list_free_full(executables, free);
-
+	auto current_executable = executables.value()[index];
+	if(!set_game_executable(GAMES_APPIDS[current_game], current_executable))
+		std::println(std::cerr, "Failed to set executables");
 }
 
 void settings_tab_generate_ui() {
@@ -82,11 +73,11 @@ void settings_tab_generate_ui() {
 	}
 
 	const int appid = GAMES_APPIDS[current_game];
-	GList * executables = NULL;
-	error_t err = list_game_executables(appid, &executables);
-	g_autofree const char * current_executable = get_game_executable(appid);
 
-	if(err != ERR_SUCCESS) {
+	auto executables = list_game_executables(appid);
+	auto current_executable = get_game_executable(appid);
+
+	if(!executables.has_value()) {
 		auto status_page = Adw::StatusPage::create();
 		status_page->set_description("Failed to load executables");
 		status_page->set_icon_name("help-about-symbolic");
@@ -109,36 +100,27 @@ void settings_tab_generate_ui() {
 	settingss_box_wrap->set_margin_bottom(12);
 	settingss_scrollable->set_child(settingss_box_wrap->cast<Gtk::Widget>());
 
-	const int executables_length = g_list_length(executables);
-	auto drop_down_list = new const char *[executables_length + 1];
-
-	GList * executables_iterator = executables;
+	auto list_entries_builder = GLib::StrvBuilder::create();
 	int current_executable_index = 0;
-	for(int i = 0; i < executables_length; i++) {
-		//g_autofree const char * filename = g_path_get_basename(executables_iterator->data);
-		//drop_down_list[i] = strdup(executables_iterator->data);
-		//if(strcmp(current_executable, filename) == 0)
-		//	current_executable_index = i;
-		//TODO: fix
-		drop_down_list[i] = strdup("");
-		executables_iterator = g_list_next(executables_iterator);
+	for(size_t i = 0; i < executables->size(); i++) {
+		auto executable = executables.value()[i].filename().string();
+		list_entries_builder->add(executable.c_str());;
+		if(current_executable == executable)
+			current_executable_index = i;
 	}
-	drop_down_list[executables_length] = NULL;
 
-	auto executables_dropdown_label = Gtk::Label::create("Default executable:");
+	//store this so that the ref actually point somewhere
+	auto list_entries = list_entries_builder->end();
+	auto ref = StrvRef::adopt(reinterpret_cast<const char * const *>(list_entries.data()));
 
-	StrvRef drop_down_list_string;
-	drop_down_list_string.adopt(drop_down_list);
-	auto executables_dropdown = Gtk::DropDown::create_from_strings(drop_down_list_string);
+	auto executables_dropdown = Gtk::DropDown::create_from_strings(ref);
 	executables_dropdown->set_selected(current_executable_index);
+	auto executables_dropdown_label = Gtk::Label::create("Default executable:");
 	settingss_box_wrap->append(executables_dropdown_label->cast<Gtk::Widget>());
 	settingss_box_wrap->append(executables_dropdown->cast<Gtk::Widget>());
-
-	g_signal_connect_after(executables_dropdown, "notify::selected", G_CALLBACK(executable_dropdown_handler), NULL);
+	executables_dropdown->connect_notify(executable_dropdown_handler, true);
 
 	auto mygames_button = Gtk::Button::create_with_label("Open MyGames");
 	settingss_box_wrap->append(mygames_button->cast<Gtk::Widget>());
 	mygames_button->connect_clicked(open_mygames_handler);
-
-	g_list_free_full(executables, free);
 }

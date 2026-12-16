@@ -7,8 +7,7 @@
 #include "mod_tab.hpp"
 #include "src/settings_tab.hpp"
 #include "src/tabs.hpp"
-#include <constants.h>
-
+#include <constants.hpp>
 
 using namespace peel;
 
@@ -23,16 +22,17 @@ static void show_about(peel::Gio::SimpleAction*, peel::GLib::Variant*)
 		NULL
 	};
 
-	/*Adw::show_about_window(app->get_active_window(),
+	//i can't figure out the peel:: version
+	adw_show_about_dialog(reinterpret_cast<GtkWidget *>(app->get_active_window()),
 		"application-name", "Mod Manager",
 		"application-icon", "insert-object-symbolic",
-		"version", "GUI 0.0.1 - LIB " MODLIB_VERSION ,
+		"version", "GUI 0.0.2 - LIB " MODLIB_VERSION ,
 		"copyright", "© 2023 Marc barbier",
 		"issue-url", "https://gitlab.gnome.org/example/example/-/issues/new",
 		"license-type", GTK_LICENSE_LGPL_3_0_ONLY,
 		"developers", developers,
 		NULL
-	);*/
+	);
 }
 
 
@@ -40,13 +40,13 @@ static void game_selector(peel::Gio::Application*) {
 	window = Adw::Window::create();
 	app->add_window(window);
 	window->set_icon_name("insert-object-symbolic");
-	#ifdef DEBUG
-	window->set_css_classes("devel");
+	#ifndef NDEBUG
+	window->add_css_class("devel");
 	#endif
 
 	window->set_title("Mod manager - Pick your game");
 	window->set_default_size(800, 400);
-	window->set_resizable(false);
+	window->set_size_request(800, 400);
 
 	// Create a new window
 	auto root = Gtk::Box::create(Gtk::Orientation::VERTICAL, 10);

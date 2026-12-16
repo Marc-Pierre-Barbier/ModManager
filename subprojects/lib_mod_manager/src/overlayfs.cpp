@@ -1,11 +1,5 @@
-#include <filesystem>
-#include <sys/mount.h>
-#include <unistd.h>
-#include <sys/wait.h>
-#include <stdlib.h>
-#include <glib.h>
-
 #include "overlayfs.hpp"
+
 namespace fs = std::filesystem;
 
 OverlayErrors overlay_mount(const std::vector<fs::path> &sources, const fs::path &dest, const fs::path &upperdir) {
