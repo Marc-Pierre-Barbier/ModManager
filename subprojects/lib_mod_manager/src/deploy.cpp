@@ -100,24 +100,25 @@ fs::path get_deploy_target(int appid) {
 	return fs::temp_directory_path() / MODLIB_NAME / std::to_string(appid);
 }
 
+std::filesystem::path get_upper_dir(int appid) {
+	return get_home() / MODLIB_WORKING_DIR / GAME_UPPER_DIR_NAME / std::to_string(appid);
+}
+
 DeploymentErrors deploy(int appid) {
-	auto appid_str = std::to_string(appid);
-
-
 	auto game_folder =  steam_get_game_folder_path(appid);
 	if(!game_folder.has_value()) {
 		return DeploymentErrors::GAME_NOT_FOUND;
 	}
 
 	auto overlay_dirs = list_overlay_dirs(appid, *game_folder);
-	fs::path game_upper_dir = get_home() / MODLIB_WORKING_DIR / GAME_UPPER_DIR_NAME / appid_str.c_str();
+	fs::path game_upper_dir = get_upper_dir(appid);
 
 	if(!fs::exists(game_upper_dir))
 		fs::create_directories(game_upper_dir);
 
 	//discard the nodiscard as an unmounted fs will return an error, and in our case it's fine
 	(void) undeploy(appid);
-	auto mount = fs::temp_directory_path() / MODLIB_NAME / appid_str;
+	auto mount = fs::temp_directory_path() / MODLIB_NAME / std::to_string(appid);
 	fs::create_directories(mount);
 
 	OverlayErrors status = overlay_mount(overlay_dirs, mount, game_upper_dir);

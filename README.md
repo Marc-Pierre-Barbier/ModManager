@@ -18,15 +18,13 @@ mods conflicts are solved by priority like in mo3
 * gtk4
 * glib2
 * libarchive
-* libaudit
 * Fuse 3
 * xdg-open
 
 ## TODO:
 1. Find a name
 2. Support more games
-3. adding a hook for %command% in steam
-4. Support morrowind's Morrowind.ini format.
+3. Support morrowind's Morrowind.ini format.
 
 ## Supported games:
 

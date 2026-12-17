@@ -112,6 +112,18 @@ static constexpr std::array<std::string_view, GAME_SUPPORTED_COUNT> GAMES_EXECUT
 	"Fallout3.exe"
 };
 
+
+static constexpr std::array<std::string_view, GAME_SUPPORTED_COUNT> GAMES_DEFAULT_ESM = {
+	"Skyrim.esm",
+	"",
+	"",
+	"",
+	"",
+	"",
+//	"",
+	""
+};
+
 /**
  * @brief list all installed games and the paths to the game's files
  * This method has a singleton so after the first execution it will not rescan for new games.

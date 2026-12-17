@@ -1,10 +1,13 @@
 #include <algorithm>
+#include <cassert>
 #include <filesystem>
 #include <iostream>
 #include <steam.hpp>
 #include <deploy.hpp>
 #include <cstdlib>
+#include <linux/limits.h>
 #include <game_executables.hpp>
+#include <csignal>
 
 //This is ugly i dont like it
 //TODO: clean
@@ -26,6 +29,30 @@ std::filesystem::path replace_path_at_common(const std::filesystem::path &path, 
 }
 
 int main(int argc, char **argv) {
+	#ifndef NDEBUG
+	{ // Add the postiion of modsfs to the path relative to the build folder.
+		//in release it is exepcted to have modfs in the PATH
+		std::string path = getenv("PATH");
+
+		char buf[PATH_MAX];
+		auto size = readlink("/proc/self/exe", buf, PATH_MAX);
+		if(size < 0) {
+			printf("Error could not read from proc");
+			return 1;
+		}
+		std::filesystem::path exe_path = buf;
+		path += ":" + (exe_path.parent_path().parent_path() / "modfs").string();
+		setenv("PATH", path.c_str(), 1);
+		std::println(std::cout, "[MOD_MANAGER]Adding to path: {}", (exe_path.parent_path().parent_path() / "modfs").string());
+
+		//wait for dbg
+		auto do_wait_for_compiler = getenv("MODMANAGER_DEBUG");
+		if(do_wait_for_compiler != nullptr && do_wait_for_compiler == std::string_view("1"))
+			raise(SIGSTOP);
+		assert(system("which modfs") == 0);
+	}
+	#endif
+
 	std::vector<std::string> args(argv, argv+argc);
 	auto appid_string = std::ranges::find_if(args, [](std::string arg) {
 		return arg.contains("AppId=");
@@ -37,8 +64,12 @@ int main(int argc, char **argv) {
 	}
 
 	//we know it's there no need to check
-	auto index = appid_string->find('=');
+	auto index = appid_string->find('=') + 1;
 	auto appid = std::strtoul(appid_string->c_str() + index, nullptr, 10);
+	if(appid == 0) {
+		std::println(std::cerr, "[MOD_MANAGER] Failed to find appid in string: {}", appid_string->c_str() + index);
+		return EXIT_FAILURE;
+	}
 
 	auto arg_it = std::ranges::find_if(args, [](std::string arg) {
 		return arg == "waitforexitandrun";
@@ -55,28 +86,27 @@ int main(int argc, char **argv) {
 		return EXIT_FAILURE;
 	}
 
-	const auto bis_deployed = is_deployed(appid);
-	if(!bis_deployed) {
+	const auto opt_is_deployed = is_deployed(appid);
+	if(!opt_is_deployed.has_value()) {
 		//TOOD: error message
 		return EXIT_FAILURE;
 	}
+	const bool bis_deployed = *opt_is_deployed;
 
-	std::filesystem::path steam_game_path = arg_it->data();
+	std::filesystem::path steam_game_path = (++arg_it)->data();
 	auto target = get_deploy_target(appid);
-
-	//no auto memory management
 	auto game_executable = get_game_executable(appid);
-
 	auto new_path = replace_path_at_common(steam_game_path, target);
 	new_path.replace_filename(game_executable->c_str());
+	*arg_it = new_path;
 
 	std::vector<const char *> child_args;
 	child_args.reserve(args.size() + 1); //add 1 for the nullptr terminator
 	//fill it with c_str pointers, memory is still owned by args
-	std::ranges::for_each(args, [&](auto e){child_args.push_back(e.c_str());});
+	std::ranges::for_each(args, [&](auto &e){child_args.push_back(e.c_str());});
 
 	std::println(std::cout, "[MOD_MANAGER] Edited game args: {}", child_args);
-	std::println(std::cout, "[MOD_MANAGER] Current deployment status: {}", *bis_deployed);
+	std::println(std::cout, "[MOD_MANAGER] Current deployment status: {}", bis_deployed);
 
 	if(!bis_deployed) {
 		std::print(std::cout, "[MOD_MANAGER] Requesting deployment");
@@ -108,8 +138,11 @@ int main(int argc, char **argv) {
 			return EXIT_FAILURE;
 		}
 	}
-	auto prog = child_args.erase(child_args.begin());
+
+	//erase ourselves
+	child_args.erase(child_args.begin());
 	child_args.push_back(nullptr); //delimited for execv*
+	chdir(new_path.parent_path().c_str()); // If the directory is not moved it will only see the vanilla content
 	// yes this cast discard const, but this is the last call of the program
-	return execv(*prog, const_cast<char * const*>(child_args.data()));
+	return execv(child_args[0], const_cast<char * const*>(child_args.data()));
 }

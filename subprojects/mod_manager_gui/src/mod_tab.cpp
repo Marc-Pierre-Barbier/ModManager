@@ -7,8 +7,8 @@
 #include <steam.hpp>
 #include <mods.hpp>
 #include "fomod_install.hpp"
-#include "mod_tab.hpp"
 #include "game_tab.hpp"
+#include "tabs.hpp"
 #include "window.hpp"
 
 using namespace peel;
@@ -22,10 +22,16 @@ static bool on_mod_toggled(bool state, const char * mod_name) {
 		return state;
 	}
 
-	auto mod_id = static_cast<int>(mods.begin() - index);
+	auto mod_id = static_cast<int>(index - mods.begin());
 	if(state)
-		return mods_enable_mod(GAMES_APPIDS[current_game], mod_id);
-	return mods_disable_mod(GAMES_APPIDS[current_game], mod_id);
+		state = !mods_enable_mod(GAMES_APPIDS[current_game], mod_id);
+	else
+		state = !mods_disable_mod(GAMES_APPIDS[current_game], mod_id);
+
+	//refresh the plugin list with the added / remove plugins
+	plugin_tab_generate_ui();
+	settings_tab_generate_ui();
+	return state;
 }
 
 static void on_fomod_install(const char * mod_name) {
@@ -50,9 +56,9 @@ static void on_mod_deleted(const char * mod_name) {
 	auto mod_id = static_cast<int>(index - mods.begin());
 	if(!mods_remove_mod(GAMES_APPIDS[current_game], mod_id)) {
 		//TODO: error popup
-		std::println(std::cerr, "error during mod removed modid: %d\n", mod_id);
+		std::println(std::cerr, "error during mod removed modid: {}", mod_id);
 	} else {
-		mod_tab_generate_ui();
+		reload_tabs();
 	}
 }
 

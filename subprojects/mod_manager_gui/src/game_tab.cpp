@@ -34,12 +34,12 @@ static void on_deploy(Gtk::Window * window) {
 }
 
 static void on_undeploy(Gtk::Window * window) {
-	if(undeploy(appid)) {
+	if(!is_deployed(appid) || undeploy(appid)) {
 		start_button->set_icon_name(ICON_NAME_START);
 	}
 }
 
-static void on_click(Gtk::Window * window) {
+static void on_click(peel::Gtk::Button*) {
 	if(strcmp(start_button->get_icon_name(), ICON_NAME_START) == 0) {
 		on_deploy(window);
 	} else {
@@ -73,8 +73,7 @@ static void row_selected (peel::Gtk::ListBox*, Gtk::ListBoxRow* row, Gtk::Window
 		}
 		start_button->set_sensitive(true);
 	}
-	g_signal_connect(start_button, "clicked", G_CALLBACK(on_click), window);
-
+	start_button->connect_clicked(on_click);
 	//regenerate uis.
 	reload_tabs();
 }

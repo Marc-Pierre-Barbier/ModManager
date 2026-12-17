@@ -2,6 +2,7 @@
 
 #include "loadOrder.hpp"
 #include "mods.hpp"
+#include "resolve_case_incensitive_path.hpp"
 #include "steam.hpp"
 
 #include <dirent.h>
@@ -14,20 +15,21 @@
 #include <iostream>
 #include <print>
 
-static std::array<std::string, 3> plugin_extensions = {
+static std::array<std::string, 2> plugin_extensions = {
 	".esp",
 	".esm",
-	".esl"
+//	".esl" Do i want esl ?
 };
 
 static void directory_list_plugins(const std::filesystem::path &directory, std::vector<std::string> &output) {
-	for(auto filename : std::filesystem::directory_iterator(directory)) {
-		auto extension = filename.path().filename().extension().string();
+	for(auto path : std::filesystem::directory_iterator(directory)) {
+		auto filename = path.path().filename();
+		auto extension = filename.extension().string();
 		std::transform(extension.begin(), extension.end(), extension.begin(), ::tolower);
 
 		auto it = std::ranges::find(plugin_extensions, extension);
 		if(it != plugin_extensions.end()) {
-			output.push_back(filename.path().string());
+			output.push_back(filename.string());
 		}
 	}
 }
@@ -43,12 +45,12 @@ bool list_mods_plugins(int appid, std::vector<std::string> &plugins) {
 
 	for(auto mod : mods) {
 		auto mod_flag = mod_folder / mod / INSTALLED_FLAG_FILE;
-		auto mod_path = mod_folder / mod / GAMES_MOD_TARGET[game_id];
-		if(!std::filesystem::exists(mod_flag) || !std::filesystem::exists(mod_path)) {
+		auto mod_path = resolve_case_incensitive_path(GAMES_MOD_TARGET[game_id], mod_folder / mod);
+		if(!std::filesystem::exists(mod_flag) || !mod_path.has_value()) {
 			continue;
 		}
 
-		directory_list_plugins(mod_path, plugins);
+		directory_list_plugins(*mod_path, plugins);
 	}
 	return true;
 }
@@ -180,9 +182,9 @@ bool order_set_load_order(int appid, const std::vector<order_plugin_entry>& load
 
 	for(auto entry : loadOrder) {
 		if(entry.activated) {
-			if(appid >= 377160) {
-				loadOrderStream << "*";
-			}
+			//if(appid == 377160) { TODO: re-check
+			//	loadOrderStream << "*";
+			//}
 			loadOrderStream << entry.filename << std::endl;
 		}
 	}

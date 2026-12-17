@@ -58,8 +58,8 @@ std::optional<std::vector<std::filesystem::path>> list_game_executables(int appi
 bool set_game_executable(int appid, const std::filesystem::path &executable) {
 	auto exec_flag = get_home() / MODLIB_WORKING_DIR / SETTINGS_FOLDER_NAME / std::to_string(appid) / GAME_EXECUTABLE_FLAG_FILE;
 	std::filesystem::create_directories(exec_flag.parent_path());
-	std::ofstream file(executable, std::ios_base::trunc);
-	file << executable.string();
+	std::ofstream file(exec_flag, std::ios_base::trunc);
+	file << executable.filename().string(); //TODO: allow subfolders
 	return true; // TODO: safety
 }
 

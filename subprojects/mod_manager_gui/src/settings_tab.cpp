@@ -1,9 +1,12 @@
 #include <game_executables.hpp>
 #include <steam.hpp>
 #include "settings_tab.hpp"
+#include "deploy.hpp"
 #include "game_tab.hpp"
 #include <iostream>
 #include <print>
+
+#include <mods.hpp>
 
 #include <peel/Gtk/Gtk.h>
 #include <peel/Gio/Gio.h>
@@ -22,7 +25,7 @@ hook detection should not be useful as it can skip deployment.
 */
 FloatPtr<Adw::Bin> settings_tab_widget;
 
-static void open_mygames_handler(peel::Gtk::Button* dropdown) {
+static void open_mygames_handler(peel::Gtk::Button*) {
 	//TODO: optimize this i hate it or at least wrap it in the lib
 	auto library_paths = steam_search_games();
 	if(!library_paths.has_value()) {
@@ -32,6 +35,24 @@ static void open_mygames_handler(peel::Gtk::Button* dropdown) {
 	auto steam_library = library_paths.value()->at(current_game);
 	auto load_order_path = steam_library / GAMES_PREFIX_DIR[current_game] / "drive_c" / "users" / "steamuser" / "Documents" / "My Games";
 	auto command = "xdg-open '" + load_order_path.string() + "'";
+	if(fork() == 0) {
+		system(command.c_str());
+		exit(EXIT_FAILURE);
+	}
+}
+
+static void open_mods_handler(peel::Gtk::Button*) {
+	auto dir = mods_get_mods_folder(GAMES_APPIDS[current_game]);
+	auto command = "xdg-open '" + dir.string() + "'";
+	if(fork() == 0) {
+		system(command.c_str());
+		exit(EXIT_FAILURE);
+	}
+}
+
+static void open_upperdir_handler(peel::Gtk::Button*) {
+	auto dir = get_upper_dir(GAMES_APPIDS[current_game]);
+	auto command = "xdg-open '" + dir.string() + "'";
 	if(fork() == 0) {
 		system(command.c_str());
 		exit(EXIT_FAILURE);
@@ -123,4 +144,12 @@ void settings_tab_generate_ui() {
 	auto mygames_button = Gtk::Button::create_with_label("Open MyGames");
 	settingss_box_wrap->append(mygames_button->cast<Gtk::Widget>());
 	mygames_button->connect_clicked(open_mygames_handler);
+
+	auto upper_button = Gtk::Button::create_with_label("Open Upperdir");
+	settingss_box_wrap->append(upper_button->cast<Gtk::Widget>());
+	upper_button->connect_clicked(open_upperdir_handler);
+
+	auto modsdir_button = Gtk::Button::create_with_label("Open Mods");
+	settingss_box_wrap->append(modsdir_button->cast<Gtk::Widget>());
+	modsdir_button->connect_clicked(open_mods_handler);
 }

@@ -178,6 +178,10 @@ static int modfs_readdir(const char *path, void *buf, fuse_fill_dir_t filler, of
 }
 
 static std::optional<fs::path> search(fs::path path) {
+	//This will improve greatly performance on ext4+casefold filesystems
+	if(std::filesystem::exists(path)) {
+		return path;
+	}
 	auto guessed_path = resolve_case_incensitive_path(path, options.upperdir);
 	if(guessed_path) {
 		return guessed_path;

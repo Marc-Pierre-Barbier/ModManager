@@ -157,6 +157,9 @@ bool mods_enable_mod(int appid, int modId) {
 
 bool mods_disable_mod(int appid, int modId) {
 	auto mods = mods_list(appid);
+	if(modId < 0 || std::cmp_less_equal(mods.size(), modId)) {
+		return false;
+	}
 	auto mod_folder = mods_get_mods_folder(appid);
 	auto mod_flag = mods_get_mod_install_fag_file(appid, modId);
 	assert(mod_flag.has_value()); //TODO: proper error hadling
@@ -181,7 +184,7 @@ bool mods_disable_mod(int appid, int modId) {
 
 bool mods_remove_mod(int appid, int modId) {
 	auto folder = mods_get_mod_folder(appid, modId);
-	if(folder)
+	if(!folder)
 		return false;
 
 
@@ -195,10 +198,11 @@ std::filesystem::path mods_get_mods_folder(int appid) {
 }
 
 std::optional<std::filesystem::path> mods_get_mod_folder(int appid, int mod_id) {
+
 	auto mods_folder = mods_get_mods_folder(appid);
 	auto mods = mods_list(appid);
 
-	if(std::cmp_less_equal(mods.size(), mod_id)) {
+	if(std::cmp_less_equal(mods.size(), mod_id) && mod_id > 0) {
 		std::println(std::cerr, "[warning]Mod not found\n");
 		return std::nullopt;
 	}
@@ -210,21 +214,19 @@ std::optional<std::filesystem::path> mods_get_mod_folder(int appid, int mod_id) 
 static bool check_for_wrap(std::filesystem::path path, int appid) {
 	const int gameId = steam_game_id_from_app_id(appid);
 
-	std::string target(GAMES_MOD_TARGET[gameId]);
-	std::transform(target.begin(), target.end(), target.begin(), ::tolower);
-	auto data_dir = path / target;
-	if(std::filesystem::exists(data_dir))
+	auto data_dir = resolve_case_incensitive_path(GAMES_MOD_TARGET[gameId], path);
+	if(data_dir.has_value())
 	{
 		return false; //is already properly wrapped
 	}
 
-	for(auto file_entry : std::filesystem::directory_iterator(data_dir)) {
-		auto filename = file_entry.path();
+	for(auto file_entry : std::filesystem::directory_iterator(path)) {
+		auto extension = file_entry.path().extension().string();
 
 		//These files are allways near the .exe, if we see them we assume we dont need to wrap the mod in a Data dir
-		if(std::ranges::ends_with(file_entry.path().string(), ".dll") ||
-			std::ranges::ends_with(file_entry.path().string(), "exe") ||
-			std::ranges::ends_with(file_entry.path().string(), "fomod")
+		if(extension == ".dll" ||
+			extension == "exe" ||
+			extension == "fomod"
 		) {
 			return false;
 		}
@@ -240,10 +242,12 @@ static bool check_for_unwrap(std::filesystem::path path_file, int appid) {
 	std::string target(GAMES_MOD_TARGET[gameId]);
 	std::transform(target.begin(), target.end(), target.begin(), ::tolower);
 
+	int dir_count = 0;
 	for(auto file_entry : std::filesystem::directory_iterator(path_file)) {
 		if(!std::filesystem::is_directory(file_entry)) {
 			continue;
 		}
+		dir_count++;
 
 		auto filename = file_entry.path().filename().string();
 		for(auto dir : KNOWN_DATA_DIRECTORIES) {
@@ -251,14 +255,12 @@ static bool check_for_unwrap(std::filesystem::path path_file, int appid) {
 				return false; //need to be wrapped do not unwrap
 			}
 		}
-		if(filename == "fomod" || filename == target) {
+		if(filename == "fomod" || filename == target || filename == "data") {
 			return false; // everything we need is already here
 		}
-
-		return true;
 	}
-	//there is nothing..
-	return false;
+	//there is nothing or only files
+	return dir_count == 1;
 }
 
 bool mods_add_mod(std::filesystem::path filePath, int appId) {
@@ -268,7 +270,7 @@ bool mods_add_mod(std::filesystem::path filePath, int appId) {
 	}
 
 	auto config_folder = get_home() / MODLIB_WORKING_DIR;
-	if(!std::filesystem::create_directories(config_folder)) {
+	if(!std::filesystem::exists(config_folder) && !std::filesystem::create_directories(config_folder)) {
 		std::println(std::cerr, "[warning]Could not create mod folder");
 		return false;
 	}
@@ -283,7 +285,7 @@ bool mods_add_mod(std::filesystem::path filePath, int appId) {
 		return false;
 	}
 
-	std::println(std::cout, "Adding mod, this process can be slow depending on your hardware");
+	std::println(std::cout, "[info]Unzipping mod, this process can be slow depending on your hardware");
 	int return_value = archive_deflate(filePath, outdir);
 	if(return_value != AR_ERR_OK) { //TODO: add more errors
 		std::println(std::cout, "Error occured during decompression");
@@ -295,8 +297,15 @@ bool mods_add_mod(std::filesystem::path filePath, int appId) {
 	try {
 		if(check_for_unwrap(outdir, appId)) { //TODO: test
 			std::filesystem::rename(outdir, tmp_dir);
-			auto wrapper_file = config_folder / MOD_FOLDER_NAME / std::to_string(appId) / "TMP" / filePath.stem();
-			std::filesystem::rename(wrapper_file, outdir);
+			std::filesystem::directory_iterator iterator(tmp_dir);
+			for(auto entry: iterator) {
+				if(!entry.is_directory()) {
+					continue;
+				}
+				auto wrapper_file = tmp_dir / entry.path().filename();
+				std::filesystem::rename(wrapper_file, outdir);
+				break;
+			}
 		}
 
 		//if we have know data files/directories at the root then we need to wrap into a Data directory
@@ -308,12 +317,12 @@ bool mods_add_mod(std::filesystem::path filePath, int appId) {
 		}
 	} catch(std::exception&) {
 		//cleanup after failure
-		std::println(std::cerr, "Error triggered during the wrap process");
+		std::println(std::cerr, "[error]Error triggered during the wrap process");
 		std::filesystem::remove_all(outdir);
 
 		if(std::filesystem::exists(tmp_dir)) {
 			if(!std::filesystem::remove_all(tmp_dir)) {
-				std::println(std::cerr, "[warning]Could not delete tmp dir");
+				std::println(std::cerr, "[error]Could not delete tmp dir");
 			}
 		}
 
@@ -326,6 +335,7 @@ bool mods_add_mod(std::filesystem::path filePath, int appId) {
 		}
 	}
 
+	std::println(std::cout, "[info] Mod added {}", filePath.stem().string());
 	return true;
 }
 

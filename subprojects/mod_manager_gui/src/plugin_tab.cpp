@@ -11,7 +11,7 @@ using namespace peel;
 FloatPtr<Adw::Bin> plugin_tab_widget;
 std::vector<order_plugin_entry> plugins;
 
-static gboolean on_mod_toggled(gboolean state, order_plugin_entry plugin) {
+static gboolean on_mod_toggled(gboolean state, order_plugin_entry &plugin) {
 	plugin.activated = state;
 
 	return !order_set_load_order(GAMES_APPIDS[current_game], plugins);
@@ -64,9 +64,8 @@ void plugin_tab_generate_ui(void) {
 		return;
 	}
 
-	auto plugin = order_get_load_order(GAMES_APPIDS[current_game]);
-
-	if(plugins.empty()) {
+	auto plugins_opt = order_get_load_order(GAMES_APPIDS[current_game]);
+	if(plugins_opt->empty()) {
 		auto status_page = Adw::StatusPage::create();
 		status_page->set_description("No load order found. you need to start your game at least once");
 		status_page->set_icon_name("help-about-symbolic");
@@ -74,6 +73,7 @@ void plugin_tab_generate_ui(void) {
 		body->append(status_page->cast<Gtk::Widget>());
 		return;
 	}
+	plugins = *plugins_opt;
 
 	auto title = Gtk::Label::create(nullptr);
 	title->set_markup("<big>Plugins</big>");
@@ -109,7 +109,7 @@ void plugin_tab_generate_ui(void) {
 		enable_switch->set_active(plugin.activated);
 		enable_switch->set_state(plugin.activated);
 		enable_switch->set_valign(Gtk::Align::CENTER);
-		enable_switch->connect_state_set([=](Gtk::Switch*, bool state){
+		enable_switch->connect_state_set([&](Gtk::Switch*, bool state){
 			return on_mod_toggled(state, plugin);
 		});
 		button_box->append(enable_switch->cast<Gtk::Widget>());

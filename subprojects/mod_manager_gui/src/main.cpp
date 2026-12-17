@@ -13,7 +13,7 @@ using namespace peel;
 
 static RefPtr<Gtk::Application> app;
 Gtk::Window * window;
-FloatPtr<Gtk::Button> start_button;
+RefPtr<Gtk::Button> start_button;
 
 static void show_about(peel::Gio::SimpleAction*, peel::GLib::Variant*)
 {
