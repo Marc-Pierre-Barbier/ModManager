@@ -5,14 +5,13 @@ project('libpathutils', [ 'cpp' ],
 )
 
 lib_sources = files(
-	'src/case_adapted_path.cpp'
+	'src/resolve_case_incensitive_path.cpp'
 )
 
 
 # Headers files to export in the include folder
 lib_headers = files(
-	'src/public/case_adapted_path.h',
-	'src/public/case_adapted_path.hpp'
+	'src/public/resolve_case_incensitive_path.hpp'
 )
 
 incdir = [ include_directories('src/public') ]

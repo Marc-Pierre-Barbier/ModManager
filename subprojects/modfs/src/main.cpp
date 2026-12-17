@@ -2,7 +2,7 @@
 #define autofree __attribute__((cleanup(cleanup_free)))
 
 #include <fuse3/fuse.h>
-#include <case_adapted_path.hpp>
+#include <resolve_case_incensitive_path.hpp>
 
 #include <filesystem>
 #include <algorithm>
@@ -161,12 +161,12 @@ static int modfs_readdir(fs::path path, void *buf, fuse_fill_dir_t filler, off_t
 		});
 	};
 
-	auto adapted_path = case_adapted_path(path, options.upperdir);
+	auto adapted_path = resolve_case_incensitive_path(path, options.upperdir);
 	if(adapted_path)
 		process_path(*adapted_path);
 
 	while (getline(ss, lowerdir, delimiter)) {
-		auto adapted_path = case_adapted_path(path, lowerdir);
+		auto adapted_path = resolve_case_incensitive_path(path, lowerdir);
 		if(adapted_path)
 			process_path(*adapted_path);
 	}
@@ -178,7 +178,11 @@ static int modfs_readdir(const char *path, void *buf, fuse_fill_dir_t filler, of
 }
 
 static std::optional<fs::path> search(fs::path path) {
-	auto guessed_path = case_adapted_path(path, options.upperdir);
+	//This will improve greatly performance on ext4+casefold filesystems
+	if(std::filesystem::exists(path)) {
+		return path;
+	}
+	auto guessed_path = resolve_case_incensitive_path(path, options.upperdir);
 	if(guessed_path) {
 		return guessed_path;
 	}
@@ -186,7 +190,7 @@ static std::optional<fs::path> search(fs::path path) {
 	std::stringstream ss(options.lowerdirs);
 	std::string lowerdir;
 	while (getline(ss, lowerdir, delimiter)) {
-		auto guessed_path = case_adapted_path(path, lowerdir);
+		auto guessed_path = resolve_case_incensitive_path(path, lowerdir);
 		if(guessed_path) {
 			return guessed_path;
 		}
@@ -217,7 +221,7 @@ static int modfs_getattr(const char *path, struct stat *stbuf, struct fuse_file_
 static int modfs_rmdir(fs::path path) {
 	int res;
 	std::optional<fs::path> target;
-	
+
 	//the least performant filesystem on the planet O(n^2) unlink
 	while((target = search(path))) {
 		res = rmdir(target->c_str());
@@ -250,14 +254,14 @@ static int modfs_unlink(const char *path) {
 static int recurse_mkdir(fs::path fspath, fs::path reference_path, mode_t mode) {
 	int ret = 0;
 
-	auto path = case_adapted_path(fspath.parent_path(), reference_path);
+	auto path = resolve_case_incensitive_path(fspath.parent_path(), reference_path);
 	if(!path) //if there is no parent make it
 		ret = recurse_mkdir(fspath.parent_path(), reference_path, mode);
 
 	if(ret != 0)
 		return ret;
 
-	path = case_adapted_path(fspath.parent_path(), reference_path);
+	path = resolve_case_incensitive_path(fspath.parent_path(), reference_path);
 	//make the thing
 	return mkdir((*path / fspath.filename()).c_str(), mode);
 }
@@ -343,7 +347,7 @@ static int modfs_read(const char *path, char *buf, size_t size, off_t offset, st
 
 static int modfs_open(fs::path path, struct fuse_file_info *fi){
 	auto path_to_open = search(path);
-	
+
 	if(!path_to_open) { //doesn't exists
 		path_to_open = search(path.parent_path());
 		if(!path_to_open) //parent dir doesn't exists => can't create
@@ -352,7 +356,7 @@ static int modfs_open(fs::path path, struct fuse_file_info *fi){
 		//ensure the path exists inside the upperdir, it might only have exister in one of the lowers
 		recurse_mkdir(path.parent_path(), options.upperdir, 0700);
 
-		auto adapted_path = case_adapted_path(path.parent_path(), options.upperdir);
+		auto adapted_path = resolve_case_incensitive_path(path.parent_path(), options.upperdir);
 		if(!adapted_path) {
 			return -EIO; // io error, this wouldn'y make sens
 		}
@@ -390,7 +394,7 @@ static int modfs_create(fs::path path, mode_t mode, struct fuse_file_info *fi) {
 	//ensure the path exists inside the upperdir, it might only have exister in one of the lowers
 	recurse_mkdir(path.parent_path(), options.upperdir, 0700);
 
-	auto adapted_path = case_adapted_path(path.parent_path(), options.upperdir);
+	auto adapted_path = resolve_case_incensitive_path(path.parent_path(), options.upperdir);
 	if(!adapted_path) {
 		return -EIO; // io error, this wouldn'y make sens
 	}

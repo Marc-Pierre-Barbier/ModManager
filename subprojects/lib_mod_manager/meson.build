@@ -1,6 +1,5 @@
-project('libmodManager', [ 'c', 'cpp' ],
+project('libmodManager', [ 'cpp' ],
 	default_options : [
-		'c_std=gnu2x',
 		'cpp_std=c++23'
 	],
 )
@@ -13,32 +12,30 @@ path_utils_proj = subproject('path_utils')
 lib_path_utils_dep = path_utils_proj.get_variable('lib_path_utils_dep')
 
 lib_sources = files(
-	'src/steam.c',
-	'src/loadOrder.c',
+	'src/steam.cpp',
+	'src/loadOrder.cpp',
 	'src/overlayfs.cpp',
-	'src/file.c',
-	'src/mods.c',
-	'src/archives.c',
+	'src/mods.cpp',
+	'src/archives.cpp',
 	'src/fomod.cpp',
 	'src/deploy.cpp',
-	'src/game_executables.c',
+	'src/game_executables.cpp',
 	'src/fomod_parser.cpp'
 )
 
 
 # Headers files to export in the include folder
 lib_headers = files(
-	'src/public/modmanager.h',
-	'src/public/constants.h',
+	'src/public/modmanager.hpp',
 	'src/public/deploy.hpp',
-	'src/public/errorType.h',
-	'src/public/file.h',
+	'src/public/file.hpp',
 	'src/public/fomod.hpp',
 	'src/public/fomodTypes.hpp',
-	'src/public/loadOrder.h',
-	'src/public/mods.h',
-	'src/public/steam.h',
-	'src/public/game_executables.h',
+	'src/public/loadOrder.hpp',
+	'src/public/mods.hpp',
+	'src/public/steam.hpp',
+	'src/public/game_executables.hpp',
+	'src/public/constants.hpp'
 )
 
 incdir = [ include_directories('src/public') ]

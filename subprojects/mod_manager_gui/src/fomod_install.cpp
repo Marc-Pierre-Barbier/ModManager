@@ -1,84 +1,75 @@
-
-extern "C" {
-	#include <constants.h>
-	
-	#include <adwaita.h>
-	#include <stdio.h>
-	#include <sys/stat.h>
-	#include <unistd.h>
-	#include <mods.h>
-	#include <steam.h>
-	#include <gtk/gtk.h>
-	
-	#include "gio/gio.h"
-	#include "mod_tab.h"
-	#include "file.h"
-	#include "game_tab.h"
-	#include "fomod_install.h"
-}
+#include "fomod_install.hpp"
+#include "mod_tab.hpp"
+#include "game_tab.hpp"
+#include <mods.hpp>
+#include <steam.hpp>
 
 #include <algorithm>
-#include <ranges>
 #include <filesystem>
 #include <vector>
+#include <print>
+#include <iostream>
 
-#include <case_adapted_path.hpp>
+#include <resolve_case_incensitive_path.hpp>
 
 #include <fomodTypes.hpp>
 #include <fomod.hpp>
 
 static void on_next();
 
-namespace fs = std::filesystem;
+using namespace peel;
 
-GtkWidget * popover_image;
-GtkLabel * popover_description;
-
+peel::RefPtr<Gtk::Image> popover_image;
+peel::RefPtr<Gtk::Label> popover_description;
 
 // fomod specific globs
 std::vector<FOModFlag> flagList;
 std::vector<FOModFile> pendingFileOperations;
-std::vector<GtkWidget *> buttons;
-AdwWindow * dialog_window;
+std::vector<peel::RefPtr<Gtk::CheckButton>> buttons;
+Adw::Window * dialog_window;
 
 bool install_in_progress = FALSE;
 std::shared_ptr<FOMod> current_fomod;
 unsigned int fomod_step_id;
 unsigned int current_group_id;
 unsigned int mod_id;
-fs::path mod_folder;
+std::filesystem::path mod_folder;
 
 //used for most one
-GtkCheckButton * last_selected;
+RefPtr<Gtk::CheckButton> last_selected;
 //used for least_one
 int selection_count;
 
-static void popover_on_enter(GtkEventControllerMotion*, gdouble, gdouble, gpointer user_data) {
-	FOModPlugin * plugin = reinterpret_cast<FOModPlugin*>(user_data);
+static void popover_on_enter(const FOModPlugin &plugin) {
 	//i have my doubts with the c_str
-	gtk_image_set_from_file(GTK_IMAGE(popover_image), plugin->image.c_str());
-	gtk_label_set_text(popover_description, plugin->description.c_str());
+	if(plugin.image) {
+		popover_image->set_from_file(plugin.image->c_str());
+		popover_image->show();
+	} else {
+		popover_image->hide();
+	}
+	popover_description->set_text(plugin.description.c_str());
 }
 
-static void on_button_toggeled_least_one(GtkCheckButton* self, gpointer) {
-	if(gtk_check_button_get_active(self)) {
+static void on_button_toggeled_least_one(Gtk::CheckButton* self) {
+	if(self->get_active()) {
 		selection_count++;
 	} else {
 		if(selection_count == 1) {
-			gtk_check_button_set_active(self, TRUE);
+			self->set_active(true);
 		} else {
 			selection_count++;
 		}
 	}
 }
 
-static void on_button_toggeled_most_one(GtkCheckButton* self, gpointer) {
+static void on_button_toggeled_most_one(Gtk::CheckButton* self) {
 	/*
 		gtk_check_button_set_active will trigger this event,
 		keep that in mind while editing.
 	*/
 	if(last_selected != NULL) {
-		gtk_check_button_set_active(last_selected, FALSE);
+		last_selected->set_active(false);
 		if(last_selected == self) {
 			last_selected = NULL;
 			return;
@@ -87,49 +78,50 @@ static void on_button_toggeled_most_one(GtkCheckButton* self, gpointer) {
 	last_selected = self;
 }
 
-static std::vector<GtkWidget *> popover_checked(FOModGroup &group) {
-	std::vector<GtkWidget *> buttons;
+static std::vector<peel::RefPtr<Gtk::CheckButton>> popover_checked(FOModGroup &group) {
+	std::vector<peel::RefPtr<Gtk::CheckButton>> buttons;
 	last_selected = NULL;
-	GtkWidget * first_button = NULL;
+	RefPtr<Gtk::CheckButton> first_button;
 	selection_count = 1;
 	for(auto &plugin : group.plugins) {
-		GtkWidget * button = gtk_check_button_new();
+		RefPtr<Gtk::CheckButton> button = Gtk::CheckButton::create();
 		buttons.push_back(button);
 
 		if(first_button == NULL)
-				first_button = button;
+			first_button = button;
 
 		switch(group.type) {
 		case GroupType::ONE_ONLY:
 			if(first_button == button)
-				gtk_check_button_set_active(GTK_CHECK_BUTTON(button), TRUE);
+				button->set_active(true);
 			else
-				gtk_check_button_set_group(GTK_CHECK_BUTTON(button), GTK_CHECK_BUTTON(first_button));
+				button->set_group(first_button);
 			break;
 		case GroupType::AT_LEAST_ONE:
 			if(first_button == button)
-				gtk_check_button_set_active(GTK_CHECK_BUTTON(button), TRUE);
-			g_signal_connect(button, "toggled", G_CALLBACK(on_button_toggeled_least_one), NULL);
+				button->set_active(true);
+			button->connect_toggled(on_button_toggeled_least_one);
 			break;
 		case GroupType::ALL:
-			gtk_widget_set_sensitive(button, FALSE);
-			gtk_check_button_set_active(GTK_CHECK_BUTTON(button), TRUE);
+			button->set_sensitive(false);
+			button->set_active(true);
 			break;
 		case GroupType::AT_MOST_ONE:
-			g_signal_connect(button, "toggled", G_CALLBACK(on_button_toggeled_most_one), NULL);
+			button->connect_toggled(on_button_toggeled_most_one);
 			break;
 		case GroupType::ANY:
 			break;
 		default:
-			g_warning("unknown group");
+			std::println(std::cerr, "[warning]Fomod - unknown group");
 			break;
 		}
 
-		GtkEventController * controller = gtk_event_controller_motion_new();
-		g_signal_connect(controller, "enter", G_CALLBACK(popover_on_enter), reinterpret_cast<gpointer>(&plugin));
-
-		gtk_widget_add_controller(button, controller);
-		gtk_check_button_set_label(GTK_CHECK_BUTTON(button), plugin.name.c_str());
+		auto controller = Gtk::EventControllerMotion::create();
+		controller->connect_enter([&](auto a, auto b, auto c){
+			popover_on_enter(plugin);
+		});
+		button->add_controller(controller);
+		button->set_label(plugin.name.c_str());
 	}
 
 	return buttons;
@@ -137,57 +129,60 @@ static std::vector<GtkWidget *> popover_checked(FOModGroup &group) {
 
 static void popover_fomod_container(FOModGroup &group) {
 	//TODO: handle force closure
-	dialog_window = ADW_WINDOW(adw_window_new());
-	gtk_window_set_title(GTK_WINDOW(dialog_window), group.name.c_str());
+	dialog_window = Adw::Window::create();
+	dialog_window->set_title(group.name.c_str());
 
-	GtkWidget * root = adw_toolbar_view_new();
-	GtkWidget *header = adw_header_bar_new();
-	adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(root), header);
-	const int WIDTH = 800;
+	auto root = Adw::ToolbarView::create();
+	auto header = Adw::HeaderBar::create();
+	root->add_top_bar(header->cast<Gtk::Widget>());
 
-	GtkWidget * left_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-	gtk_widget_set_size_request(left_box, WIDTH*0.2, -1);
-	GtkWidget * right_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-	gtk_widget_set_size_request(right_box, WIDTH*0.8, -1);
-	gtk_widget_set_hexpand(right_box, FALSE);
+	const int WIDTH = 600;
+	dialog_window->set_default_size(WIDTH, WIDTH);
 
-	GtkWidget * paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
-	gtk_paned_set_resize_start_child (GTK_PANED (paned), TRUE);
-	gtk_paned_set_shrink_start_child (GTK_PANED (paned), FALSE);
-	gtk_paned_set_resize_end_child (GTK_PANED (paned), FALSE);
-	gtk_paned_set_shrink_end_child (GTK_PANED (paned), FALSE);
+	auto left_box = Gtk::Box::create(Gtk::Orientation::VERTICAL, 12);
+	left_box->set_size_request(WIDTH*0.2, -1);
 
-	gtk_paned_set_resize_start_child (GTK_PANED (paned), FALSE);
-	gtk_paned_set_shrink_start_child (GTK_PANED (paned), FALSE);
+	auto right_box = Gtk::Box::create(Gtk::Orientation::VERTICAL, 12);
+	right_box->set_size_request(WIDTH*0.8, -1);
+	right_box->set_hexpand(false);
 
+	auto paned = Gtk::Paned::create(Gtk::Orientation::HORIZONTAL);
+	paned->set_resize_start_child(false);
+	paned->set_shrink_start_child(false);
+	paned->set_resize_end_child(false);
+	paned->set_shrink_end_child(false);
 
+	paned->set_start_child(left_box);
+	paned->set_end_child(right_box);
 
-	gtk_paned_set_start_child(GTK_PANED(paned), left_box);
-	gtk_paned_set_end_child(GTK_PANED(paned), right_box);
-	adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(root), paned);
+	root->set_content(paned->cast<Gtk::Widget>());
 
-	GtkWidget * next_button = gtk_button_new();
-	gtk_button_set_label(GTK_BUTTON(next_button), "Next");
-	gtk_widget_set_valign(next_button, GTK_ALIGN_END);
-	g_signal_connect(next_button, "clicked", G_CALLBACK(on_next), NULL);
-	adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(root), next_button);
+	auto next_button = Gtk::Button::create();
+	next_button->set_label("Next");
 
-	popover_image = gtk_image_new();
-	gtk_image_set_pixel_size(GTK_IMAGE(popover_image), WIDTH*0.5);
-	gtk_box_append(GTK_BOX(right_box), popover_image);
-	popover_description = GTK_LABEL(gtk_label_new(NULL));
-	gtk_label_set_wrap(popover_description, TRUE);
-	gtk_label_set_justify(popover_description, GTK_JUSTIFY_CENTER);
-	gtk_box_append(GTK_BOX(right_box), GTK_WIDGET(popover_description));
+	next_button->set_valign(Gtk::Align::END);
+	next_button->connect_clicked([](peel::Gtk::Button*){on_next();});
+
+	root->add_bottom_bar(next_button->cast<Gtk::Widget>());
+
+	popover_image = Gtk::Image::create();
+	popover_image->set_pixel_size(WIDTH * 0.5);
+
+	right_box->append(popover_image->cast<Gtk::Widget>());
+	popover_description = Gtk::Label::create(nullptr);
+	popover_description->set_wrap(true);
+	popover_description->set_justify(Gtk::Justification::CENTER);
+	right_box->append(popover_description->cast<Gtk::Widget>());
 
 	buttons = popover_checked(group);
 	for(auto &button : buttons) {
-		gtk_box_append(GTK_BOX(left_box), button);
+		left_box->append(button->cast<Gtk::Widget>());
 	}
-	popover_on_enter(NULL, 0, 0, reinterpret_cast<void *>(&group.plugins[0]));
+	popover_on_enter(group.plugins[0]);
 
-	adw_window_set_content(dialog_window, root);
-	gtk_window_present(GTK_WINDOW (dialog_window));
+	dialog_window->set_content(root->cast<Gtk::Widget>());
+	dialog_window->connect_destroy([&](Gtk::Widget*){install_in_progress = false;});
+	dialog_window->present();
 }
 
 static bool are_requirements_fulfilled(const std::vector<FOModFlag> &required, const std::vector<FOModFlag> &owned) {
@@ -218,7 +213,7 @@ static void next_install_step() {
 static void last_install_step() {
 	//triggerd when there is no next step
 	fomod_process_cond_files(*current_fomod, flagList, pendingFileOperations);
-	
+
 	pendingFileOperations.reserve(current_fomod->required_install_files.size());
 	for(auto &file : current_fomod->required_install_files) {
 		pendingFileOperations.push_back(file);
@@ -243,16 +238,15 @@ static void last_install_step() {
 
 
 static void on_next() {
-	gtk_window_close(GTK_WINDOW(dialog_window));
+	dialog_window->close();
 	//extract user choices
 	FOModStep &step = current_fomod->steps[fomod_step_id];
 	FOModGroup &group = step.groups[current_group_id];
 
 	std::vector<unsigned int> choices;
 	unsigned int index = 0;
-	for(GtkWidget * &widget : buttons) {
-		GtkCheckButton * button = GTK_CHECK_BUTTON(widget);
-		if(gtk_check_button_get_active(button)) {
+	for(auto &button : buttons) {
+		if(button->get_active()) {
 			choices.push_back(index);
 		}
 		index++;
@@ -288,54 +282,50 @@ static void on_next() {
 
 
 
-error_t gui_fomod_installer(int modid) {
+bool gui_fomod_installer(int modid) {
+	//in theory this could trigger a concurency issue,
+	//in practice no
 	if(install_in_progress) {
-		return ERR_FAILURE;
+		return false;
 	}
-	install_in_progress = TRUE;
+	install_in_progress = true;
 	mod_id = modid;
 
 	int appid = GAMES_APPIDS[current_game];
-	char appid_str[GAMES_MAX_APPID_LENGTH];
-	snprintf(appid_str, GAMES_MAX_APPID_LENGTH, "%d", appid);
 
 	//might crash if no mods were installed
-	const char * home_path = g_get_home_dir();
-	g_autofree char * mods_folder = g_build_filename(home_path, MODLIB_WORKING_DIR, MOD_FOLDER_NAME, appid_str, NULL);
-	GList * mod_list = mods_list(appid);
-	GList * mod = g_list_nth(mod_list, mod_id);
+	auto mods_folder = mods_get_mods_folder(appid);
+	auto mod = mods_get_mod_folder(appid, modid);
+	if(!mod.has_value()) {
+		install_in_progress = false;
+		return false;
+	}
+	auto destination = *mod;
 
-	if(mod == NULL) {
-		fprintf(stderr, "Mod not found\n");
-		return ERR_FAILURE;
+	destination.replace_filename(mod->filename().string() + "__FOMOD");
+
+	if(std::filesystem::exists(destination)) {
+		std::filesystem::remove_all(destination);
 	}
 
-	mod_folder = fs::path(mods_folder) / std::string((char *)mod->data);
-	std::string destination = std::string((char *)mod->data) + "__FOMOD";
-	g_autofree GFile * destination_file = g_file_new_build_filename(mods_folder, destination.c_str(), NULL);
-
-	if(g_file_query_exists(destination_file, NULL)) {
-		if(!file_delete_recursive(destination_file, NULL, NULL)) {
-			return ERR_FAILURE;
-		}
-	}
-
-	
 	auto details = mods_mod_details(appid, modid);
-	fs::path relative_fomod_file = fs::path(details.fomod_file);
-	g_list_free_full(mod_list, g_free);
-	if(!fs::exists(relative_fomod_file)) {
+	if(!details.fomod_file.has_value()) {
+		install_in_progress = false;
+		return false;
+	}
+
+	if(!std::filesystem::exists(*details.fomod_file)) {
 		g_warning( "FOMod file not found, are you sure this is a fomod mod ?\n");
-		return ERR_FAILURE;
+		return false;
 	}
 
 	fomod_step_id = 0;
-	auto fomod = fomod_parse(relative_fomod_file);
+	auto fomod = fomod_parse(*details.fomod_file);
 	if(!fomod)
-		return ERR_FAILURE;
+		return false;
 
 	current_fomod = *fomod;
 
 	next_install_step();
-	return ERR_SUCCESS;
+	return true;
 }
