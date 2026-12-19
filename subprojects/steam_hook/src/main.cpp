@@ -8,6 +8,7 @@
 #include <linux/limits.h>
 #include <game_executables.hpp>
 #include <csignal>
+#include <sys/wait.h>
 
 //This is ugly i dont like it
 //TODO: clean
@@ -142,7 +143,18 @@ int main(int argc, char **argv) {
 	//erase ourselves
 	child_args.erase(child_args.begin());
 	child_args.push_back(nullptr); //delimited for execv*
-	chdir(new_path.parent_path().c_str()); // If the directory is not moved it will only see the vanilla content
-	// yes this cast discard const, but this is the last call of the program
-	return execv(child_args[0], const_cast<char * const*>(child_args.data()));
+
+	auto pid = fork();
+	if(pid == 0) {
+		chdir(new_path.parent_path().c_str()); // If the directory is not moved it will only see the vanilla content
+		// yes this cast discard const, but this is the last call of the program
+		return execv(child_args[0], const_cast<char * const*>(child_args.data()));
+	}
+	int stat;
+	waitpid(pid, &stat, 0);
+
+	if(!bis_deployed) {
+		(void)undeploy(appid);
+	}
+	return stat;
 }

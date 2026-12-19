@@ -1,7 +1,5 @@
-#include <string>
-
-#include "file.hpp"
-#include "constants.hpp"
+#include <cassert>
+#include <resolve_case_incensitive_path.hpp>
 #include "mods.hpp"
 #include "steam.hpp"
 
@@ -34,14 +32,15 @@ void fomod_execute_file_operations(std::vector<FOModFile> &pending_file_operatio
 		//TODO: support destination
 		//not using link since priority is made to override files and link is annoying to deal with when overriding files.
 
+		auto source = resolve_case_incensitive_path(file.source, source_mod_folder.value());
+		auto destination = destination_folder / file.destination;
+		std::filesystem::create_directories(destination.parent_path());
+		assert(std::filesystem::exists(*source));
 		if(file.isFolder) {
-			auto destination = destination_folder / file.destination;
 			std::filesystem::create_directories(destination);
-			std::filesystem::copy(file.source, destination, std::filesystem::copy_options::recursive);
+			std::filesystem::copy(*source, destination, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
 		} else {
-			//basename is unsafe
-			auto destination = destination_folder / file.destination;
-			std::filesystem::copy(file.source, destination);
+			std::filesystem::copy_file(*source, destination, std::filesystem::copy_options::overwrite_existing);
 		}
 	}
 }

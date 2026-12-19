@@ -120,7 +120,11 @@ static FloatPtr<Adw::ActionRow> create_mod_row(int mod_id, std::string mod_name,
 	});
 
 	auto remove_button = Gtk::Button::create();
-	remove_button->set_icon_name("user-trash-symbolic");
+	if(details.is_fomod) {
+		remove_button->set_icon_name("edit-undo");
+	} else {
+		remove_button->set_icon_name("user-trash-symbolic");
+	}
 	remove_button->set_valign(Gtk::Align::CENTER);
 	remove_button->connect_clicked([=](peel::Gtk::Button*){
 		on_mod_deleted(mod_name.c_str());

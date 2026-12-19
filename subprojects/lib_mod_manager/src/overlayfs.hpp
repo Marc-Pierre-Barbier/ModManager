@@ -12,4 +12,4 @@ enum class OverlayErrors { SUCCESS, NOT_INSTALLED, FAILURE };
  * @param upperdir the director that will store the changed files
  * @return int error code
  */
-OverlayErrors overlay_mount(const std::vector<std::filesystem::path> &sources, const std::filesystem::path &dest, const std::filesystem::path &upperdir);
+OverlayErrors overlay_mount(const std::vector<std::filesystem::path> &sources, const std::filesystem::path &dest, const std::filesystem::path &upperdir,  const std::filesystem::path &workdir);

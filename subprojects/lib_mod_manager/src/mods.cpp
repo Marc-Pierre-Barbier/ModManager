@@ -40,7 +40,7 @@ std::vector<std::filesystem::path> mods_list(int appid) {
 		int modId = -1;
 		//TODO: remove order file
 		const auto mod_path = mod_folder / dir;
-		const auto mod_order = mod_folder / ORDER_FILE;
+		const auto mod_order = mod_path / ORDER_FILE;
 
 		//get current oder
 		if(std::filesystem::exists(mod_order)) {
@@ -65,13 +65,14 @@ std::vector<std::filesystem::path> mods_list(int appid) {
 
 	std::vector<std::filesystem::path> mod_names;
 
-	for(const auto &mod : mods) {
+	for(size_t i = 0; i < mods.size(); i++) {
+		auto &mod = mods[i];
 		auto mod_order = mod.path / ORDER_FILE;
 		mod_names.push_back(mod.name);
 
 		//Update order on disk
 		std::ofstream file(mod_order, std::ios_base::trunc);
-		file << std::to_string(mod.modId);
+		file << std::to_string(i);
 	}
 
 	return mod_names;
@@ -119,8 +120,7 @@ mods_mod_detail mods_mod_details(const int appid, int modId) {
 	auto fomod_relative_path = std::filesystem::path("fomod") / "moduleconfig.xml";
 
 	auto current_mod_fomod_file = resolve_case_incensitive_path(fomod_relative_path, current_mod_path);
-	auto fomod_mod_name = mod / (mod.string() + "__FOMOD");
-	auto fomod_mod_folder = mod_folder / fomod_mod_name;
+	auto fomod_mod_folder = mod_folder / (mod.string() + "__FOMOD");
 
 	return {
 		.is_present = std::filesystem::exists(current_mod_path),
@@ -219,14 +219,21 @@ static bool check_for_wrap(std::filesystem::path path, int appid) {
 	{
 		return false; //is already properly wrapped
 	}
+	//just checking if there is a fomod folder is not enough, as info.xml is useless for us but is provided by mods like bodyslide
+	auto fomod_module = resolve_case_incensitive_path(std::filesystem::path(GAMES_MOD_TARGET[gameId]) / "fomod" / "ModuleConfig.xml", path);
+	if(fomod_module.has_value()) {
+		return false; //doesn't need to be wrapped
+	}
 
 	for(auto file_entry : std::filesystem::directory_iterator(path)) {
-		auto extension = file_entry.path().extension().string();
+		auto filename = file_entry.path().filename().string();
+		const auto extension = file_entry.path().extension().string();
+
+		std::ranges::transform(filename, filename.begin(), ::tolower);
 
 		//These files are allways near the .exe, if we see them we assume we dont need to wrap the mod in a Data dir
 		if(extension == ".dll" ||
-			extension == "exe" ||
-			extension == "fomod"
+			extension == "exe"
 		) {
 			return false;
 		}
@@ -240,16 +247,20 @@ static bool check_for_unwrap(std::filesystem::path path_file, int appid) {
 	/* Some mods come with a single folder inside their archive these mods need to be unwraped */
 	const int gameId = steam_game_id_from_app_id(appid);
 	std::string target(GAMES_MOD_TARGET[gameId]);
-	std::transform(target.begin(), target.end(), target.begin(), ::tolower);
+	std::ranges::transform(target, target.begin(), ::tolower);
 
-	int dir_count = 0;
+	std::filesystem::path last_dir;
 	for(auto file_entry : std::filesystem::directory_iterator(path_file)) {
 		if(!std::filesystem::is_directory(file_entry)) {
 			continue;
 		}
-		dir_count++;
+		if(!last_dir.empty()) {
+			return false; //multiple directories found => cannot determine what to unwrap
+		}
+		last_dir = file_entry.path();
 
 		auto filename = file_entry.path().filename().string();
+		std::ranges::transform(filename, filename.begin(), ::tolower);
 		for(auto dir : KNOWN_DATA_DIRECTORIES) {
 			if(filename == dir) {
 				return false; //need to be wrapped do not unwrap
@@ -259,8 +270,22 @@ static bool check_for_unwrap(std::filesystem::path path_file, int appid) {
 			return false; // everything we need is already here
 		}
 	}
+
+	//There is only a single directory, it's not a known file that should be placed in SKSE.
+	//There are many many many mods that would break with only this little amount of checks
+	//We need to look into the unique folder
+	for(auto file: std::filesystem::directory_iterator(last_dir)) {
+		auto filename = file.path().filename();
+		auto ext = filename.extension();
+		auto result = std::ranges::find(KNOWN_DATA_DIRECTORIES, filename.string());
+		if(result != KNOWN_DATA_DIRECTORIES.end() || filename == "fomod" || filename == target || filename == "data" || ext == ".esm" || ext == ".bsa"
+		) {
+			return true;
+		}
+	}
+
 	//there is nothing or only files
-	return dir_count == 1;
+	return false;
 }
 
 bool mods_add_mod(std::filesystem::path filePath, int appId) {

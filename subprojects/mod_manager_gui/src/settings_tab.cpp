@@ -69,7 +69,7 @@ static void executable_dropdown_handler(peel::GObject::Object * dropdown, peel::
 		return;
 	}
 
-	auto current_executable = executables.value()[index];
+	const auto &current_executable = executables.value()[index];
 	if(!set_game_executable(GAMES_APPIDS[current_game], current_executable))
 		std::println(std::cerr, "Failed to set executables");
 }
@@ -124,7 +124,7 @@ void settings_tab_generate_ui() {
 	auto list_entries_builder = GLib::StrvBuilder::create();
 	int current_executable_index = 0;
 	for(size_t i = 0; i < executables->size(); i++) {
-		auto executable = executables.value()[i].filename().string();
+		auto executable = executables.value()[i].string();
 		list_entries_builder->add(executable.c_str());;
 		if(current_executable == executable)
 			current_executable_index = i;

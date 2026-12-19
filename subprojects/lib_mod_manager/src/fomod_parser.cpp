@@ -1,6 +1,6 @@
 #include "fomod.hpp"
 #include "fomodTypes.hpp"
-#include <resolve_case_incensitive_path.hpp>
+#include "resolve_case_incensitive_path.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -157,8 +157,8 @@ static bool parseNodeElement(FOModPlugin &plugin, xmlNodePtr node_element) {
 
 		if(str_equal(typeNode->name, "dependencyType")) {
 			//TODO: add support for it
-			g_warning("Error using unsupported functionnality: %s\n", typeNode->name);
-			return false;
+			g_warning("Error using unsupported functionnality, ignoring, this may break some features: %s\n", typeNode->name);
+			return true;
 		} else { // <type>
 			plugin.type = get_descriptor(*xmlGetProp(typeNode, "name"));
 		}
@@ -169,11 +169,18 @@ static bool parseNodeElement(FOModPlugin &plugin, xmlNodePtr node_element) {
 
 [[nodiscard]] static bool parse_visible_node(xmlNodePtr node, FOModStep &step) {
 	for(xmlNodePtr dependency_node = node->children; dependency_node != NULL; dependency_node = dependency_node->next) {
-		if(!xml_validate_node(&dependency_node, true, {"dependencies", "flagDependency"})) {
+		if(!xml_validate_node(&dependency_node, true, {"dependencies", "flagDependency", "fileDependency"})) {
 			g_warning("error in fomod_parser.cpp:%d\n", __LINE__);
-			return false;
+			return true;
 		}
+
 		if(dependency_node == NULL)break;
+
+		if(str_equal(dependency_node->name, "fileDependency")) {
+			//i really don't like this feature, i might never support it.
+			g_warning("Discarding fileDependency as not supported");
+			return true;
+		}
 
 		if(str_equal(dependency_node->name, "flagDependency")) {
 			std::string name = *xmlGetProp(dependency_node, "flag");
@@ -393,36 +400,6 @@ static bool parseConditionalInstalls(xmlNodePtr node, FOMod &fomod) {
 	return true;
 }
 
-static void fomod_fix_case(FOMod &fomod, std::filesystem::path mod_dir) {
-	auto fix_path = [mod_dir](const std::filesystem::path &path) {
-		if(path.empty()) {
-			return path;
-		}
-		auto adapted = resolve_case_incensitive_path(path.c_str(), mod_dir);
-		if(adapted) {
-			return *adapted;
-		}
-		return path;
-	};
-
-	for(auto &file : fomod.required_install_files) {
-		file.source = fix_path(file.source);
-	}
-
-	for(auto &step : fomod.steps) {
-		for(auto &group : step.groups) {
-			for(auto &plugin : group.plugins) {
-				if(plugin.image.has_value()) {
-					plugin.image = fix_path(*plugin.image);
-				}
-				for(auto &file : plugin.files) {
-					file.source = fix_path(file.source);
-				}
-			}
-		}
-	}
-}
-
 static void fomod_sortSteps(FOMod &fomod) {
 	switch(fomod.step_order) {
 	case FOModOrder::ASC:
@@ -538,7 +515,17 @@ std::optional<std::shared_ptr<FOMod>> fomod_parse(std::filesystem::path fomod_fi
 		for(auto group : step.groups)
 			fomod_sortGroup(group);
 
-	fomod_fix_case(*fomod, fomod_file.parent_path().parent_path());
+	auto mod_dir = fomod_file.parent_path().parent_path();
+	for(auto &step : fomod->steps) {
+		for(auto &group : step.groups) {
+			for(auto &plugin : group.plugins) {
+				if(plugin.image.has_value()) {
+					plugin.image = resolve_case_incensitive_path(*plugin.image, mod_dir);
+				}
+			}
+		}
+	}
+
 
 	//TODO: dealloc properly
 	xmlFreeDoc(doc);

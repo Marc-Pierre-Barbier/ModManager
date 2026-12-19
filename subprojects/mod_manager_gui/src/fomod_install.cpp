@@ -273,6 +273,8 @@ static void on_next() {
 		current_group_id = 0;
 	}
 
+	//if buttons remain between checks bad things will happend
+	buttons.clear();
 	if(current_fomod->steps.size() <= fomod_step_id) {
 		last_install_step();
 	} else {

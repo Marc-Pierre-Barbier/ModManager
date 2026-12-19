@@ -19,7 +19,7 @@ static bool find_all_executables(const std::filesystem::path &directory, std::ve
 		}
 
 		if(filepath.extension() == ".exe") {
-			executables.push_back(filepath);
+			executables.push_back(std::filesystem::relative(filepath, directory));
 		}
 	}
 	return true;
@@ -59,7 +59,7 @@ bool set_game_executable(int appid, const std::filesystem::path &executable) {
 	auto exec_flag = get_home() / MODLIB_WORKING_DIR / SETTINGS_FOLDER_NAME / std::to_string(appid) / GAME_EXECUTABLE_FLAG_FILE;
 	std::filesystem::create_directories(exec_flag.parent_path());
 	std::ofstream file(exec_flag, std::ios_base::trunc);
-	file << executable.filename().string(); //TODO: allow subfolders
+	file << executable.string();
 	return true; // TODO: safety
 }
 
