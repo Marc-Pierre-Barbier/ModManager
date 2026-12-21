@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include <constants.hpp>
 //no function should ever be put here, only keep important macros and globals here
 
@@ -21,3 +22,5 @@
 
 //File that contains the absolute path to the game executables, this allows the user to replace the executable used
 #define GAME_EXECUTABLE_FLAG_FILE "__GAME_EXECUTABLE__"
+
+constexpr std::string_view FOMOD_SUFFIX = "__FOMOD";

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fomodTypes.hpp"
+#include "mods.hpp"
 
 #include <memory>
 #include <filesystem>
@@ -20,4 +21,4 @@ void fomod_process_cond_files(const FOMod &fomod, const std::vector<FOModFlag> &
  * @param modFolder mod_name
  * @return error code
  */
-void fomod_execute_file_operations(std::vector<FOModFile> &pending_file_operations, const int mod_id, const int appid);
+void fomod_execute_file_operations(std::vector<FOModFile> &pending_file_operations, const mods_mod_detail &mod);

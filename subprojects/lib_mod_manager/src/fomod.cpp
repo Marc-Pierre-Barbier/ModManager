@@ -9,19 +9,16 @@
 
 #include <fomod.hpp>
 #include "fomodTypes.hpp"
+#include "constants.hpp"
 
 
 static bool priority_cmp(const FOModFile &a, const FOModFile &b) {
 	return a.priority < b.priority;
 }
 
-void fomod_execute_file_operations(std::vector<FOModFile> &pending_file_operations, const int mod_id, const int appid) {
-	const int gameId = steam_game_id_from_app_id(appid);
-	auto mods = mods_list(appid);
-
-	auto mods_folder = mods_get_mods_folder(appid);
-	auto source_mod_folder = mods_get_mod_folder(appid, mod_id);
-	auto destination_folder = mods_folder / (mods[mod_id].string() + "__FOMOD") / GAMES_MOD_TARGET[gameId];
+void fomod_execute_file_operations(std::vector<FOModFile> &pending_file_operations, const mods_mod_detail &mod) {
+	const int gameId = steam_game_id_from_app_id(mod.appid);
+	auto destination_folder = std::filesystem::path(mod.directory.string() + FOMOD_SUFFIX.data()) / GAMES_MOD_TARGET[gameId];
 
 	std::filesystem::create_directories(destination_folder);
 	//priority higher a less important and should be processed first.
@@ -32,7 +29,7 @@ void fomod_execute_file_operations(std::vector<FOModFile> &pending_file_operatio
 		//TODO: support destination
 		//not using link since priority is made to override files and link is annoying to deal with when overriding files.
 
-		auto source = resolve_case_incensitive_path(file.source, source_mod_folder.value());
+		auto source = resolve_case_incensitive_path(file.source, mod.directory);
 		auto destination = destination_folder / file.destination;
 		std::filesystem::create_directories(destination.parent_path());
 		assert(std::filesystem::exists(*source));
@@ -42,6 +39,9 @@ void fomod_execute_file_operations(std::vector<FOModFile> &pending_file_operatio
 		} else {
 			std::filesystem::copy_file(*source, destination, std::filesystem::copy_options::overwrite_existing);
 		}
+	}
+	if(std::filesystem::exists(mod.directory / ORDER_FILE)) {
+		std::filesystem::copy_file(mod.directory / ORDER_FILE, destination_folder.parent_path() / ORDER_FILE);
 	}
 }
 

@@ -44,8 +44,8 @@ bool list_mods_plugins(int appid, std::vector<std::string> &plugins) {
 	auto mods = mods_list(appid);
 
 	for(auto mod : mods) {
-		auto mod_flag = mod_folder / mod / INSTALLED_FLAG_FILE;
-		auto mod_path = resolve_case_incensitive_path(GAMES_MOD_TARGET[game_id], mod_folder / mod);
+		auto mod_flag = mod.directory / INSTALLED_FLAG_FILE;
+		auto mod_path = resolve_case_incensitive_path(GAMES_MOD_TARGET[game_id], mod.directory);
 		if(!std::filesystem::exists(mod_flag) || !mod_path.has_value()) {
 			continue;
 		}

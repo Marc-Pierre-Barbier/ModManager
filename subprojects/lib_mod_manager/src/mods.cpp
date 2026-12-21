@@ -24,14 +24,31 @@ struct Mod {
 	std::string name;
 };
 
-[[nodiscard]] inline static std::optional<std::filesystem::path> mods_get_mod_install_fag_file(int appid, int mod_id) {
-	auto path = mods_get_mod_folder(appid, mod_id);
-	if(!path)
-		return std::nullopt;
-	return *path / INSTALLED_FLAG_FILE;
+[[nodiscard]] inline constexpr static std::filesystem::path mods_get_mod_install_fag_file(const mods_mod_detail &mod) {
+	return mod.directory / INSTALLED_FLAG_FILE;
 }
 
-std::vector<std::filesystem::path> mods_list(int appid) {
+static mods_mod_detail mods_mod_details(const int appid, int modId, const std::filesystem::path &current_mod_path) {
+	auto mod_folder = mods_get_mods_folder(appid);
+	//TODO: safety
+
+	auto fomod_relative_path = std::filesystem::path("fomod") / "moduleconfig.xml";
+	auto current_mod_fomod_file = resolve_case_incensitive_path(fomod_relative_path, current_mod_path);
+	auto fomod_mod_folder = current_mod_path.parent_path() / (current_mod_path.filename().string() + FOMOD_SUFFIX.data());
+
+	return {
+		.is_present = std::filesystem::exists(current_mod_path),
+		.is_fomod = current_mod_path.string().contains("_FOMOD"),
+		.fomod_file = current_mod_fomod_file,
+		.is_activated = std::filesystem::exists(current_mod_path / INSTALLED_FLAG_FILE),
+		.fomod_sibling = std::filesystem::exists(fomod_mod_folder) ? fomod_mod_folder : decltype(mods_mod_detail::fomod_sibling)(std::nullopt),
+		.directory = current_mod_path,
+		.id = modId,
+		.appid = appid
+	};
+}
+
+std::vector<mods_mod_detail> mods_list(int appid) {
 	const auto mod_folder = mods_get_mods_folder(appid);
 
 	std::vector<Mod> mods;
@@ -63,36 +80,35 @@ std::vector<std::filesystem::path> mods_list(int appid) {
 		return a.modId < b.modId;
 	});
 
-	std::vector<std::filesystem::path> mod_names;
+	std::vector<mods_mod_detail> mod_names;
 
 	for(size_t i = 0; i < mods.size(); i++) {
 		auto &mod = mods[i];
 		auto mod_order = mod.path / ORDER_FILE;
-		mod_names.push_back(mod.name);
 
 		//Update order on disk
 		std::ofstream file(mod_order, std::ios_base::trunc);
 		file << std::to_string(i);
+
+		mod_names.push_back(mods_mod_details(appid, i, mod.path));
 	}
 
 	return mod_names;
 }
 
-
-bool mods_swap_place(int appid, int modIdA, int modIdB) {
+bool mods_swap_place(int appid, const mods_mod_detail &modA, const mods_mod_detail &modB) {
 	auto home = get_home();
 	auto mod_folder = mods_get_mods_folder(appid);
 
 	auto list = mods_list(appid);
 
-	if(std::cmp_greater(std::max(modIdA, modIdB), list.size())) {
+	if(std::cmp_greater(std::max(modA.id, modB.id), list.size()) || std::min(modA.id, modB.id) < 0) {
 		std::println(std::cerr, "Out of range modId\n");
 		return false;
 	}
 
-	auto pathA = mod_folder / list[modIdA] / ORDER_FILE;
-	auto pathB = mod_folder / list[modIdB] / ORDER_FILE;
-
+	auto pathA = modA.directory / ORDER_FILE;
+	auto pathB = modB.directory / ORDER_FILE;
 
 	std::ofstream streamA(pathA, std::ios_base::trunc);
 	std::ofstream streamB(pathB, std::ios_base::trunc);
@@ -103,112 +119,56 @@ bool mods_swap_place(int appid, int modIdA, int modIdB) {
 	}
 
 	//swap ids
-	streamA << modIdB;
-	streamB << modIdA;
+	streamA << modB.id;
+	streamB << modA.id;
 	return true;
 }
 
-mods_mod_detail mods_mod_details(const int appid, int modId) {
-	auto mods = mods_list(appid);
-	assert(std::cmp_greater(mods.size(), modId)); //TODO: error handling
-	const auto &mod = mods[modId];
+bool mods_enable_mod(const mods_mod_detail &mod) {
+	auto modFlag = mods_get_mod_install_fag_file(mod); // TODO: proper error handling
 
-	auto mod_folder = mods_get_mods_folder(appid);
-	//TODO: safety
-	auto current_mod_path = *mods_get_mod_folder(appid, modId);
-
-	auto fomod_relative_path = std::filesystem::path("fomod") / "moduleconfig.xml";
-
-	auto current_mod_fomod_file = resolve_case_incensitive_path(fomod_relative_path, current_mod_path);
-	auto fomod_mod_folder = mod_folder / (mod.string() + "__FOMOD");
-
-	return {
-		.is_present = std::filesystem::exists(current_mod_path),
-		.is_fomod = current_mod_path.string().contains("_FOMOD"),
-		.fomod_file = current_mod_fomod_file,
-		.is_activated = mods_is_mod_installed(appid, modId),
-		.has_fomod_sibling = std::filesystem::exists(fomod_mod_folder)
-	};
-}
-
-
-bool mods_enable_mod(int appid, int modId) {
-	auto mods = mods_list(appid);
-
-	auto mod_folder = mods_get_mods_folder(appid);
-	auto modFlag = mods_get_mod_install_fag_file(appid, modId); // TODO: proper error handling
-	assert(modFlag.has_value());
-
-	if(!std::filesystem::exists(mod_folder)) {
-		// Log error => the mod simply doesn't exists
-		// maybe return an std::expected in the future
-		return false;
-	}
-
-	if(std::filesystem::exists(*modFlag)) {
+	if(std::filesystem::exists(modFlag)) {
 		//mod already enabled
 		return true;
 	}
 
 	//Create activated file
-	std::ofstream flag(*modFlag, std::ios_base::trunc);
+	std::ofstream flag(modFlag, std::ios_base::trunc);
 	return flag.is_open();
 }
 
-bool mods_disable_mod(int appid, int modId) {
-	auto mods = mods_list(appid);
-	if(modId < 0 || std::cmp_less_equal(mods.size(), modId)) {
-		return false;
-	}
-	auto mod_folder = mods_get_mods_folder(appid);
-	auto mod_flag = mods_get_mod_install_fag_file(appid, modId);
-	assert(mod_flag.has_value()); //TODO: proper error hadling
+bool mods_disable_mod(const mods_mod_detail &mod) {
+	auto mod_flag = mods_get_mod_install_fag_file(mod);
 
-	if(!std::filesystem::exists(mod_folder)) {
-		//mod not found
-		return false;
-	}
-
-	if(!std::filesystem::exists(*mod_flag)) {
+	if(!std::filesystem::exists(mod_flag)) {
 		//mod already disabled
 		return true;
 	}
-
-	if(!std::filesystem::remove(*mod_flag)) {
-		//could not disable the mod
-		return false;
-	}
-
-	return true;
+	return std::filesystem::remove(mod_flag);
 }
 
-bool mods_remove_mod(int appid, int modId) {
-	auto folder = mods_get_mod_folder(appid, modId);
-	if(!folder)
-		return false;
-
-
+bool mods_remove_mod(const mods_mod_detail &mod) {
 	//TODO: add system trash support ?
+
+	//transfer modId
+	if(mod.is_fomod) {
+		auto fomod_filename = mod.directory.filename().string();
+		auto non_fomod_name = fomod_filename.substr(0, fomod_filename.size() - FOMOD_SUFFIX.size());
+
+		auto fomod_order = mod.directory / ORDER_FILE;
+		auto non_fomod_order = mod.directory.parent_path() / non_fomod_name / ORDER_FILE;
+
+		if(std::filesystem::exists(fomod_order) && std::filesystem::exists(non_fomod_order)) {
+			std::filesystem::copy_file(fomod_order, non_fomod_order, std::filesystem::copy_options::overwrite_existing);
+		}
+	}
+
 	std::error_code err;
-	return std::filesystem::remove_all(*folder, err) != -1ul;
+	return std::filesystem::remove_all(mod.directory, err) != -1ul;
 }
 
 std::filesystem::path mods_get_mods_folder(int appid) {
 	return get_home() / MODLIB_WORKING_DIR / MOD_FOLDER_NAME / std::to_string(appid);
-}
-
-std::optional<std::filesystem::path> mods_get_mod_folder(int appid, int mod_id) {
-
-	auto mods_folder = mods_get_mods_folder(appid);
-	auto mods = mods_list(appid);
-
-	if(std::cmp_less_equal(mods.size(), mod_id) && mod_id > 0) {
-		std::println(std::cerr, "[warning]Mod not found\n");
-		return std::nullopt;
-	}
-	auto mod = mods[mod_id];
-
-	return mods_folder / mod;
 }
 
 static bool check_for_wrap(std::filesystem::path path, int appid) {
@@ -220,7 +180,7 @@ static bool check_for_wrap(std::filesystem::path path, int appid) {
 		return false; //is already properly wrapped
 	}
 	//just checking if there is a fomod folder is not enough, as info.xml is useless for us but is provided by mods like bodyslide
-	auto fomod_module = resolve_case_incensitive_path(std::filesystem::path(GAMES_MOD_TARGET[gameId]) / "fomod" / "ModuleConfig.xml", path);
+	auto fomod_module = resolve_case_incensitive_path(std::filesystem::path("fomod") / "ModuleConfig.xml", path);
 	if(fomod_module.has_value()) {
 		return false; //doesn't need to be wrapped
 	}
@@ -363,10 +323,67 @@ bool mods_add_mod(std::filesystem::path filePath, int appId) {
 	std::println(std::cout, "[info] Mod added {}", filePath.stem().string());
 	return true;
 }
+[[nodiscard]] bool mods_mod_down(const mods_mod_detail &mod) {
+	auto mods = mods_list(mod.appid);
 
-[[nodiscard]] bool mods_is_mod_installed(int appid, int mod_id) {
-	auto flag = mods_get_mod_install_fag_file(appid, mod_id);
-	if(!flag)
+	const auto index = std::ranges::find_if(mods, [&](const auto &a){
+		return a.id == mod.id;
+	});
+
+	if(index == mods.end())
 		return false;
-	return std::filesystem::exists(*flag);
+
+	auto next_index = index + 1;
+	while (next_index != mods.end() && next_index->fomod_sibling.has_value()) {
+		next_index++;
+	}
+
+	if(next_index == mods.end()) {
+		return false;
+	}
+
+	const auto &modA = *index;
+	const auto &modB = *next_index;
+
+	std::ofstream modA_stream(modA.directory / ORDER_FILE);
+	std::ofstream modB_stream(modB.directory / ORDER_FILE);
+
+	//the actual swap
+	modA_stream << modB.id;
+	modB_stream << modA.id;
+
+	return true;
+}
+
+[[nodiscard]] bool mods_mod_up(const mods_mod_detail &mod) {
+	auto mods = mods_list(mod.appid);
+
+	const auto index = std::ranges::find_if(mods, [&](const auto &a){
+		return a.id == mod.id;
+	});
+
+	if(index == mods.begin())
+		return false;
+
+	auto next_index = index - 1;
+	while (next_index != mods.begin() - 1 && next_index->fomod_sibling.has_value()) {
+		next_index--;
+	}
+
+	if(next_index == mods.begin() - 1) { //before begin => nothing before
+		return false;
+	}
+
+	const auto &modA = *index;
+	const auto &modB = *next_index;
+
+	std::ofstream modA_stream(modA.directory / ORDER_FILE);
+	std::ofstream modB_stream(modB.directory / ORDER_FILE);
+
+	//the actual swap
+	modA_stream << modB.id;
+	modB_stream << modA.id;
+
+
+	return true;
 }

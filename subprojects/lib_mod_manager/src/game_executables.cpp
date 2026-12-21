@@ -38,17 +38,14 @@ std::optional<std::vector<std::filesystem::path>> list_game_executables(int appi
 	}
 
 	auto mods = mods_list(appid);
-	for(auto mod_name : mods) {
-		auto mod_path = mod_folder / mod_name;
-		auto mod_flag = mod_path / INSTALLED_FLAG_FILE;
-
+	for(const auto &mod : mods) {
 		//if the mod is not marked to be deployed then skip
-		if(!std::filesystem::exists(mod_flag)) {
+		if(!mod.is_activated) {
 			continue;
 		}
 
 		//find all executable
-		if(!find_all_executables(mod_path, executables)) {
+		if(!find_all_executables(mod.directory, executables)) {
 			continue;
 		}
 	}

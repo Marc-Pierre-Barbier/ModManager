@@ -10,6 +10,7 @@ using namespace peel;
 
 FloatPtr<Adw::Bin> plugin_tab_widget;
 std::vector<order_plugin_entry> plugins;
+double plugin_scrollable_vajust = 0.0;
 
 static gboolean on_mod_toggled(gboolean state, order_plugin_entry &plugin) {
 	plugin.activated = state;
@@ -81,6 +82,14 @@ void plugin_tab_generate_ui(void) {
 
 	auto plugin_scrollable = Gtk::ScrolledWindow::create();
 	plugin_scrollable->set_vexpand(true);
+	plugin_scrollable->get_vadjustment()->connect_value_changed([&](peel::Gtk::Adjustment* val) {
+		plugin_scrollable_vajust = val->get_value();
+	});
+	plugin_scrollable->connect_realize([&](auto&){
+		//not initialized to actual size yet, so set the upper and let it grow from there
+		plugin_scrollable->get_vadjustment()->set_upper(plugin_scrollable_vajust);
+		plugin_scrollable->get_vadjustment()->set_value(plugin_scrollable_vajust);
+	});
 	body->append(plugin_scrollable->cast<Gtk::Widget>());
 
 	auto plugin_box_wrap = Gtk::Box::create(Gtk::Orientation::VERTICAL, 12);

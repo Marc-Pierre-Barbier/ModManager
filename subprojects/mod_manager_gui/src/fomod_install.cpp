@@ -32,7 +32,7 @@ bool install_in_progress = FALSE;
 std::shared_ptr<FOMod> current_fomod;
 unsigned int fomod_step_id;
 unsigned int current_group_id;
-unsigned int mod_id;
+mods_mod_detail current_mod;
 std::filesystem::path mod_folder;
 
 //used for most one
@@ -219,7 +219,7 @@ static void last_install_step() {
 		pendingFileOperations.push_back(file);
 	}
 
-	fomod_execute_file_operations(pendingFileOperations, mod_id, GAMES_APPIDS[current_game]);
+	fomod_execute_file_operations(pendingFileOperations, current_mod);
 
 	printf("FOMod successfully installed!\n");
 
@@ -231,7 +231,6 @@ static void last_install_step() {
 	last_selected = NULL;
 	fomod_step_id = 0;
 	current_group_id = 0;
-	mod_id = 0;
 
 	mod_tab_generate_ui();
 }
@@ -284,45 +283,33 @@ static void on_next() {
 
 
 
-bool gui_fomod_installer(int modid) {
+bool gui_fomod_installer(const mods_mod_detail &mod) {
 	//in theory this could trigger a concurency issue,
 	//in practice no
 	if(install_in_progress) {
 		return false;
 	}
 	install_in_progress = true;
-	mod_id = modid;
+
+	current_mod = mod;
 
 	int appid = GAMES_APPIDS[current_game];
 
 	//might crash if no mods were installed
 	auto mods_folder = mods_get_mods_folder(appid);
-	auto mod = mods_get_mod_folder(appid, modid);
-	if(!mod.has_value()) {
-		install_in_progress = false;
-		return false;
-	}
-	auto destination = *mod;
 
-	destination.replace_filename(mod->filename().string() + "__FOMOD");
-
-	if(std::filesystem::exists(destination)) {
-		std::filesystem::remove_all(destination);
-	}
-
-	auto details = mods_mod_details(appid, modid);
-	if(!details.fomod_file.has_value()) {
+	if(!mod.fomod_file.has_value()) {
 		install_in_progress = false;
 		return false;
 	}
 
-	if(!std::filesystem::exists(*details.fomod_file)) {
+	if(!std::filesystem::exists(*mod.fomod_file)) {
 		g_warning( "FOMod file not found, are you sure this is a fomod mod ?\n");
 		return false;
 	}
 
 	fomod_step_id = 0;
-	auto fomod = fomod_parse(*details.fomod_file);
+	auto fomod = fomod_parse(*mod.fomod_file);
 	if(!fomod)
 		return false;
 
