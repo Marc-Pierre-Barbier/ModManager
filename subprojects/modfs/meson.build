@@ -14,6 +14,8 @@ lib_path_utils_dep = path_utils_proj.get_variable('lib_path_utils_dep')
 
 sources = files(
 	'src/main.cpp',
+	'src/tree.cpp',
+	'src/whiteout.cpp',
 )
 
 executable(

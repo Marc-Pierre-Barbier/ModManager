@@ -1,4 +1,6 @@
 #include "overlayfs.hpp"
+#include <print>
+#include <iostream>
 
 namespace fs = std::filesystem;
 
@@ -19,6 +21,7 @@ OverlayErrors overlay_mount(const std::vector<fs::path> &sources, const fs::path
 	OverlayErrors result = OverlayErrors::SUCCESS;
 
 	if(system("which modfs") == 0) {
+		std::println(std::cout, "[info] mounting {}", full_command);
 		int return_value = system(full_command.c_str());
 		if(return_value != 0) {
 			result = OverlayErrors::FAILURE;

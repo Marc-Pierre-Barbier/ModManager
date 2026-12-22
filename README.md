@@ -30,6 +30,13 @@ mods conflicts are solved by priority like in mo3
 
 Skyrim SE is the only currently supported game, others might work and i have made code for them but it's untested.
 
+## Performance note
+
+The current mod deployement system rest on the ability to resolve case sensitive file queries in a case incensitive manner across all layers.
+this is performance wise, quite terrible unless you have a filesystem that does support CASEFOLD and have it enable on .local/modmanger
+
+Curently this is not dynamically applied and will default to being slow.
+
 ## How to contribute:
 if you have Gamebryo or creation engine based games not listed in subprojects/lib_mod_manager/steam.h
 please open an issue with the name of the game folder in steamapps/common/

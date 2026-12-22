@@ -231,9 +231,14 @@ static bool check_for_unwrap(std::filesystem::path path_file, int appid) {
 		}
 	}
 
+	if(last_dir.empty()) {
+		return false; //there is nothing to unwrap
+	}
+
 	//There is only a single directory, it's not a known file that should be placed in SKSE.
 	//There are many many many mods that would break with only this little amount of checks
 	//We need to look into the unique folder
+
 	for(auto file: std::filesystem::directory_iterator(last_dir)) {
 		auto filename = file.path().filename();
 		auto ext = filename.extension();

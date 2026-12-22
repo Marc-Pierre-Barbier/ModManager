@@ -15,7 +15,6 @@ using namespace peel;
 
 FloatPtr<Adw::Bin> mod_tab_widget;
 static std::vector<mods_mod_detail> mods;
-RefPtr<Gtk::ScrolledWindow> mod_scrollable;
 double mod_scrollable_vajust = 0.0f;
 
 static bool on_mod_toggled(bool state, const mods_mod_detail &mod) {
@@ -90,6 +89,7 @@ static FloatPtr<Adw::ActionRow> create_mod_row(const mods_mod_detail &mod, bool 
 	enable_switch->connect_state_set([&](Gtk::Switch*, gboolean state){
 		return on_mod_toggled(state, mod);
 	});
+	enable_switch->set_sensitive(mod.is_fomod || !mod.fomod_file.has_value());
 
 	auto remove_button = Gtk::Button::create();
 	if(mod.is_fomod) {
@@ -196,13 +196,13 @@ void mod_tab_generate_ui() {
 	add_mod_button->set_icon_name("document-new-symbolic");
 	add_mod_button->connect_clicked(open_add_mod_file_choser);
 
-	mod_scrollable = Gtk::ScrolledWindow::create();
+	RefPtr<Gtk::ScrolledWindow> mod_scrollable = Gtk::ScrolledWindow::create();
 	mod_scrollable->set_vexpand(true);
 	//allows to restore postiion post reload
 	mod_scrollable->get_vadjustment()->connect_value_changed([&](peel::Gtk::Adjustment* val) {
 		mod_scrollable_vajust = val->get_value();
 	});
-	mod_scrollable->connect_realize([&](auto&){
+	mod_scrollable->connect_realize([mod_scrollable](auto&){
 		//not initialized to actual size yet, so set the upper and let it grow from there
 		mod_scrollable->get_vadjustment()->set_upper(mod_scrollable_vajust);
 		mod_scrollable->get_vadjustment()->set_value(mod_scrollable_vajust);

@@ -17,25 +17,20 @@
 
 #include <dirent.h>
 #include <unistd.h>
-#include <sys/xattr.h>
+
+#include "tree.hpp"
+#include "main.h"
+#include "whiteout.hpp"
+#include <sys/stat.h>
 
 namespace fs = std::filesystem;
 
-constexpr char delimiter = ':';
-constexpr std::string_view XATTR_DELETED = "user.modfs.whiteout";
-
 char * mountpoint;
 
-static struct options {
-	const char *upperdir;
-	const char *lowerdirs;
-	const char *workdir;
-	const char *contents;
-	int show_help;
-} options;
+filesystem_options options;
 
 #define OPTION(t, p)                           \
-{ t, offsetof(struct options, p), 1 }
+{ t, offsetof(struct filesystem_options, p), 1 }
 
 static const struct fuse_opt option_spec[] = {
 	OPTION("--upperdir=%s", upperdir),
@@ -47,9 +42,6 @@ static const struct fuse_opt option_spec[] = {
 };
 
 static int modfs_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info *fi, enum fuse_readdir_flags flags);
-static void whiteout(const std::filesystem::path &relative_path);
-static bool is_whiteout(const std::filesystem::path &relative_path);
-static int recurse_mkdir(fs::path fspath, fs::path reference_path, mode_t mode) ;
 
 static void usage(const char *progname)
 {
@@ -146,79 +138,37 @@ static inline void dirent_iterator(fs::path path, F callback) {
 	closedir(dp);
 }
 
-static int modfs_readdir(fs::path path, void *buf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info *fi, enum fuse_readdir_flags flags) {
-	std::stringstream ss(options.lowerdirs);
-	std::unordered_set<std::string> entries{};
-	std::string lowerdir;
-
-	auto process_path = [&](fs::path target) {
-		dirent_iterator(target, [&](DIR * dp, struct dirent * de){
-			struct stat st;
-			std::string name = de->d_name;
-			std::string lower_name = name;
-			transform(lower_name.begin(), lower_name.end(), lower_name.begin(), ::tolower);
-
-			if(is_whiteout(target / de->d_name)) {
-				entries.emplace(lower_name); //hide it, it's a removed file
-				return;
-			}
-
-			if(entries.contains(lower_name)) {
-				//already found need to hide
-				return;
-			}
-
-			fstatat(dirfd(dp), de->d_name, &st,	AT_SYMLINK_NOFOLLOW);
-			filler(buf, de->d_name, &st, 0, FUSE_FILL_DIR_PLUS);
-			entries.emplace(lower_name);
-		});
-	};
-
-	auto adapted_path = resolve_case_incensitive_path(path, options.upperdir);
-	if(adapted_path)
-		process_path(*adapted_path);
-
-	while (getline(ss, lowerdir, delimiter)) {
-		auto adapted_path = resolve_case_incensitive_path(path, lowerdir);
-		if(adapted_path)
-			process_path(*adapted_path);
+//The slowest thing on earth
+static int modfs_readdir(const fs::path &path, void *buf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info *fi, enum fuse_readdir_flags flags) {
+	auto set = list_dir(path);
+	if(!set) {
+		return -ENOENT;
 	}
+	for(const auto &entry : *set) {
+		auto dir = fetch(path / entry);
+		assert(dir.has_value());
 
+		struct stat st;
+		lstat(dir->c_str(), &st);
+		filler(buf, entry.c_str(), &st, 0, FUSE_FILL_DIR_PLUS);
+	}
 	return 0;
 }
+
 static int modfs_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info *fi, enum fuse_readdir_flags flags) {
-	return modfs_readdir(fs::path("." + std::string(path)), buf, filler, offset, fi, flags);
+	return modfs_readdir(std::filesystem::path(path).relative_path(), buf, filler, offset, fi, flags);
 }
 
-static std::optional<fs::path> search(fs::path path) {
-	//This will improve greatly performance on ext4+casefold filesystems
-	if(std::filesystem::exists(path)) {
-		return path;
-	}
-	auto guessed_path = resolve_case_incensitive_path(path, options.upperdir);
-	if(guessed_path) {
-		return guessed_path;
-	}
+static int modfs_getattr(const fs::path &path, struct stat *stbuf, struct fuse_file_info *fi) {
+	auto found_path = fetch(path);
 
-	std::stringstream ss(options.lowerdirs);
-	std::string lowerdir;
-	while (getline(ss, lowerdir, delimiter)) {
-		auto guessed_path = resolve_case_incensitive_path(path, lowerdir);
-		if(guessed_path) {
-			return guessed_path;
-		}
-	}
-	return std::nullopt;
-}
+	auto prout = path.filename().string();
 
-static int modfs_getattr(fs::path path, struct stat *stbuf, struct fuse_file_info *fi) {
-	auto found_path = search(path);
-
-	if(!found_path && path == "./") {
+	if((!found_path && prout == "") || (found_path && found_path->empty())) {
 		found_path = options.upperdir;
 	}
 
-	if(!found_path || is_whiteout(path))
+	if(!found_path || is_whiteout(*found_path))
 		return -ENOENT;
 
 	int res = lstat(found_path->c_str(), stbuf);
@@ -228,7 +178,7 @@ static int modfs_getattr(fs::path path, struct stat *stbuf, struct fuse_file_inf
 	return 0;
 }
 static int modfs_getattr(const char *path, struct stat *stbuf, struct fuse_file_info *fi) {
-	return modfs_getattr("." + std::string(path), stbuf, fi);
+	return modfs_getattr(std::filesystem::path(path).relative_path(), stbuf, fi);
 }
 
 static int modfs_rmdir(fs::path path) {
@@ -240,7 +190,7 @@ static int modfs_rmdir(fs::path path) {
 	return 0;
 }
 static int modfs_rmdir(const char *path) {
-	return modfs_rmdir("." + std::string(path));
+	return modfs_rmdir(std::filesystem::path(path).relative_path());
 }
 
 static int modfs_unlink(fs::path path) {
@@ -252,11 +202,12 @@ static int modfs_unlink(fs::path path) {
 	return 0;
 }
 static int modfs_unlink(const char *path) {
-	return modfs_unlink("." + std::string(path));
+	return modfs_unlink(std::filesystem::path(path).relative_path());
 }
 
 //for use in the upper dir only
-static int recurse_mkdir(fs::path fspath, fs::path reference_path, mode_t mode) {
+//TODO: optimise, if we just creating a dir there is no need to re-resolve
+int recurse_mkdir(const std::filesystem::path &fspath, const std::filesystem::path &reference_path, mode_t mode) {
 	int ret = 0;
 
 	auto path = resolve_case_incensitive_path(fspath.parent_path(), reference_path);
@@ -272,7 +223,7 @@ static int recurse_mkdir(fs::path fspath, fs::path reference_path, mode_t mode) 
 }
 
 static int modfs_mkdir(fs::path path, mode_t mode) {
-	std::optional<fs::path> found_path = search(path);
+	std::optional<fs::path> found_path = fetch(path);
 	if(found_path && !is_whiteout(*found_path)) {
 		//path already exists let mkdir handle it and manages errors
 		return mkdir(found_path->c_str(), mode);
@@ -282,7 +233,7 @@ static int modfs_mkdir(fs::path path, mode_t mode) {
 		std::filesystem::remove(options.upperdir / *found_path);
 	}
 
-	std::optional<fs::path> found_parent_dir = search(path.parent_path());
+	std::optional<fs::path> found_parent_dir = fetch(path.parent_path());
 	if(!found_parent_dir) {
 		return -ENOENT;
 	}
@@ -293,13 +244,13 @@ static int modfs_mkdir(fs::path path, mode_t mode) {
 	return recurse_mkdir(path, options.upperdir, mode);
 }
 static int modfs_mkdir(const char *path, mode_t mode) {
-	return modfs_mkdir("." + std::string(path), mode);
+	return modfs_mkdir(std::filesystem::path(path).relative_path(), mode);
 }
 
 static int modfs_write(fs::path path, const char *buf, size_t size, off_t offset, struct fuse_file_info *fi) {
 	int fd = 0;
 	if(fi == NULL) {
-		auto file = search(path);
+		auto file = fetch(path);
 		if(!file || is_whiteout(*file))
 			return -ENOENT;
 
@@ -322,13 +273,13 @@ static int modfs_write(fs::path path, const char *buf, size_t size, off_t offset
 	return res;
 }
 static int modfs_write(const char *path, const char *buf, size_t size, off_t offset, struct fuse_file_info *fi) {
-	return modfs_write("." + std::string(path), buf, size, offset, fi);
+	return modfs_write(std::filesystem::path(path).relative_path(), buf, size, offset, fi);
 }
 
-static int modfs_read(fs::path path, char *buf, size_t size, off_t offset, struct fuse_file_info *fi) {
+static int modfs_read(const fs::path &path, char *buf, size_t size, off_t offset, struct fuse_file_info *fi) {
 	int fd = 0;
 	if(fi == NULL) {
-		auto file = search(path);
+		auto file = fetch(path);
 		if(!file || is_whiteout(*file))
 			return -ENOENT;
 
@@ -351,17 +302,17 @@ static int modfs_read(fs::path path, char *buf, size_t size, off_t offset, struc
 	return res;
 }
 static int modfs_read(const char *path, char *buf, size_t size, off_t offset, struct fuse_file_info *fi) {
-	return modfs_read("." + std::string(path), buf, size, offset, fi);
+	return modfs_read(std::filesystem::path(path).relative_path(), buf, size, offset, fi);
 }
 
 static int modfs_open(fs::path path, struct fuse_file_info *fi){
-	auto path_to_open = search(path);
+	auto path_to_open = fetch(path);
 	if(path_to_open && is_whiteout(*path_to_open)) {
 		return -ENOENT; // whiteout == nofile
 	}
 
 	if(!path_to_open) { //doesn't exists
-		path_to_open = search(path.parent_path());
+		path_to_open = fetch(path.parent_path());
 		if(!path_to_open) //parent dir doesn't exists => can't create
 			return -ENOENT;
 
@@ -399,12 +350,12 @@ static int modfs_open(fs::path path, struct fuse_file_info *fi){
 	return 0;
 }
 static int modfs_open(const char *path, struct fuse_file_info *fi){
-	return modfs_open("." + std::string(path), fi);
+	return modfs_open(std::filesystem::path(path).relative_path(), fi);
 }
 
 
 static int modfs_create(fs::path path, mode_t mode, struct fuse_file_info *fi) {
-	auto searched_path = search(path);
+	auto searched_path = fetch(path);
 	//already exists
 	if(searched_path) {
 		if(is_whiteout(*searched_path)) {
@@ -417,7 +368,7 @@ static int modfs_create(fs::path path, mode_t mode, struct fuse_file_info *fi) {
 		return 0;
 	}
 
-	searched_path = search(path.parent_path());
+	searched_path = fetch(path.parent_path());
 	if(!searched_path) //parent dir doesn't exists => can't create
 		return -ENOENT;
 
@@ -438,7 +389,7 @@ static int modfs_create(fs::path path, mode_t mode, struct fuse_file_info *fi) {
 	return 0;
 }
 static int modfs_create(const char * path, mode_t mode, struct fuse_file_info *fi) {
-	return modfs_create("." + std::string(path), mode, fi);
+	return modfs_create(std::filesystem::path(path).relative_path(), mode, fi);
 }
 
 static int modfs_release(const char *path, struct fuse_file_info *fi) {
@@ -446,16 +397,12 @@ static int modfs_release(const char *path, struct fuse_file_info *fi) {
 	return 0;
 }
 
-static bool is_path_in_upper(const std::filesystem::path &path) {
-	return std::filesystem::absolute(path).string().contains(std::filesystem::absolute(options.upperdir).string());
-}
-
 static int modfs_rename(const std::filesystem::path &from, const std::filesystem::path &to, unsigned int flags) {
 	//This is not going to be clean
 	//*flags* may be `RENAME_EXCHANGE` or `RENAME_NOREPLACE`
 
-	auto searched_from = search(from);
-	auto searched_to = search(to);
+	auto searched_from = fetch(from);
+	auto searched_to = fetch(to);
 
 	if(!searched_from) {
 		return -ENOENT;
@@ -505,51 +452,5 @@ static int modfs_rename(const std::filesystem::path &from, const std::filesystem
 }
 
 static int modfs_rename(const char * from, const char * to, unsigned int flags) {
-	return modfs_rename("." + std::string(from), "." + std::string(to), flags);
-}
-
-//TODO: handle whiteout
-
-//from my understanding whiteout is not supported by linux (but free/open bsd seems to support it), so lets instead use a file with a Xattr indicating it should be deleted
-static bool is_whiteout(const std::filesystem::path &path) {
-	std::filesystem::path absolute_upper_path;
-	if(is_path_in_upper(path)) {
-		absolute_upper_path = path;
-	} else {
-		if(path.is_absolute())
-			return false;
-		absolute_upper_path = std::filesystem::path(options.upperdir) / path;
-	}
-
-	if(!std::filesystem::exists(absolute_upper_path)) {
-		return false;
-	}
-
-	//logic in upper
-	std::array<char, 1> buffer; //we don't currenlty care about the content
-	auto status = lgetxattr(absolute_upper_path.c_str(), XATTR_DELETED.data(), buffer.data(), buffer.size());
-	if(status == -1) {
-		return false;
-	}
-	return true;
-}
-
-static void whiteout(const std::filesystem::path &relative_path) {
-	if(is_whiteout(relative_path)) {
-		return;
-	}
-
-	auto absolute_upper_path = std::filesystem::absolute(options.upperdir / relative_path);
-	if(std::filesystem::exists(absolute_upper_path)) {
-		std::filesystem::remove_all(absolute_upper_path);
-	}
-
-	auto parent = relative_path.parent_path();
-	recurse_mkdir(parent, options.upperdir, 0777);
-
-	//create file and set attr
-	auto fd = creat(absolute_upper_path.c_str(), 0777);
-	assert(fsetxattr(fd, XATTR_DELETED.data(), "1", 1, 0) == 0);
-	close(fd);
-
+	return modfs_rename(std::filesystem::path(from).relative_path(), std::filesystem::path(to).relative_path(), flags);
 }

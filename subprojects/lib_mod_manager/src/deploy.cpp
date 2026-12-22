@@ -78,14 +78,14 @@ static std::vector<std::filesystem::path> list_overlay_dirs(const int appid, fs:
 	mods_to_install.reserve(mods.size() + 1);
 
 	auto iterator = mods;
-	for(auto mod : mods) {
+	for(auto mod = mods.rbegin(); mod != mods.rend(); mod++) {
 		//if the mod is not marked to be deployed then don't
-		if(!fs::exists(mod.directory / INSTALLED_FLAG_FILE)) {
+		if(!fs::exists(mod->directory / INSTALLED_FLAG_FILE)) {
 			continue;
 		}
 
 		//this is made to leave the first case empty so i can put lowerdir in it before feeding it to g_strjoinv
-		mods_to_install.push_back(mod.directory);
+		mods_to_install.push_back(mod->directory);
 	}
 
 	//const char * data = "lowerdir=gameFolder,gameFolder2,gameFolder3..."

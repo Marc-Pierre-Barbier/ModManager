@@ -80,12 +80,12 @@ void plugin_tab_generate_ui(void) {
 	title->set_markup("<big>Plugins</big>");
 	body->prepend(title->cast<Gtk::Widget>());
 
-	auto plugin_scrollable = Gtk::ScrolledWindow::create();
+	RefPtr<Gtk::ScrolledWindow> plugin_scrollable = Gtk::ScrolledWindow::create();
 	plugin_scrollable->set_vexpand(true);
 	plugin_scrollable->get_vadjustment()->connect_value_changed([&](peel::Gtk::Adjustment* val) {
 		plugin_scrollable_vajust = val->get_value();
 	});
-	plugin_scrollable->connect_realize([&](auto&){
+	plugin_scrollable->connect_realize([plugin_scrollable](auto&){
 		//not initialized to actual size yet, so set the upper and let it grow from there
 		plugin_scrollable->get_vadjustment()->set_upper(plugin_scrollable_vajust);
 		plugin_scrollable->get_vadjustment()->set_value(plugin_scrollable_vajust);
