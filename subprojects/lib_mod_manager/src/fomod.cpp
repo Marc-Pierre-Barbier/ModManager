@@ -1,10 +1,7 @@
-#include <string>
-extern "C" {
-	#include "file.h"
-	#include "constants.h"
-	#include "mods.h"
-	#include "steam.h"
-}
+#include <cassert>
+#include <resolve_case_incensitive_path.hpp>
+#include "mods.hpp"
+#include "steam.hpp"
 
 #include <algorithm>
 #include <vector>
@@ -12,61 +9,40 @@ extern "C" {
 
 #include <fomod.hpp>
 #include "fomodTypes.hpp"
+#include "constants.hpp"
 
 
 static bool priority_cmp(const FOModFile &a, const FOModFile &b) {
 	return a.priority < b.priority;
 }
 
-void fomod_execute_file_operations(std::vector<FOModFile> &pending_file_operations, const int mod_id, const int appid) {
-	std::string app_id_str = std::to_string(appid);
-	const int gameId = steam_game_id_from_app_id(appid);
-
-	GList * mods = mods_list(appid);
-	const char * souce_name = reinterpret_cast<char *>(g_list_nth(mods, mod_id)->data);
-	const char * home = g_get_home_dir();
-	g_autofree const char * mods_folder = g_build_filename(home, MODLIB_WORKING_DIR, MOD_FOLDER_NAME, app_id_str.c_str(), NULL);
-	g_autofree  GFile * mod_folder = g_file_new_build_filename(mods_folder, souce_name, NULL);
-	g_autofree const char * destination_name = g_strconcat(souce_name, "__FOMOD", NULL);
-	g_autofree char * target = g_ascii_strdown(GAMES_MOD_TARGET[gameId], -1);
-	g_autofree const char * destination_folder = g_build_filename(mods_folder, destination_name, target, NULL);
+void fomod_execute_file_operations(std::vector<FOModFile> &pending_file_operations, const mods_mod_detail &mod) {
+	const int gameId = steam_game_id_from_app_id(mod.appid);
+	auto destination_folder = std::filesystem::path(mod.directory.string() + FOMOD_SUFFIX.data()) / GAMES_MOD_TARGET[gameId];
 
 	std::filesystem::create_directories(destination_folder);
 	//priority higher a less important and should be processed first.
 	//table sort to keep the original order if priority match
 	std::stable_sort(pending_file_operations.begin(), pending_file_operations.end(), priority_cmp);
 
-	g_autofree char * mod_folder_path = g_file_get_path(mod_folder);
-	mkdir(destination_folder, 0700);
-
 	for(auto &file : pending_file_operations) {
 		//TODO: support destination
-		//no using link since priority is made to override files and link is annoying to deal with when overriding files.
+		//not using link since priority is made to override files and link is annoying to deal with when overriding files.
 
-		g_autofree GFile * source = g_file_new_build_filename(file.source.c_str(), NULL);
-		error_t copy_result = ERR_SUCCESS;
+		auto source = resolve_case_incensitive_path(file.source, mod.directory);
+		auto destination = destination_folder / file.destination;
+		std::filesystem::create_directories(destination.parent_path());
+		assert(std::filesystem::exists(*source));
 		if(file.isFolder) {
-			g_autofree GFile * destination = g_file_new_build_filename(destination_folder, file.destination.c_str(), NULL);
-			g_autofree char * destination_str = g_file_get_path(destination);
-			g_mkdir_with_parents(destination_str, 0700);
-			copy_result = file_recursive_copy(source, destination, G_FILE_COPY_NONE, NULL, NULL);
+			std::filesystem::create_directories(destination);
+			std::filesystem::copy(*source, destination, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
 		} else {
-			GError * err = NULL;
-			//basename is unsafe
-			g_autofree char * file_destination = strdup(file.destination.c_str());
-			g_autofree GFile * destination = g_file_new_build_filename(destination_folder, basename(file_destination), NULL);
-			if(!g_file_copy(source, destination, G_FILE_COPY_NONE, NULL, NULL, NULL, &err)) {
-				fprintf(stderr, "%s\n", err->message);
-				copy_result = ERR_FAILURE;
-			}
+			std::filesystem::copy_file(*source, destination, std::filesystem::copy_options::overwrite_existing);
 		}
-		if(copy_result != ERR_SUCCESS) {
-			g_warning( "Copy failed, some file might be corrupted\n");
-		}
-
 	}
-
-	g_list_free_full(mods, g_free);
+	if(std::filesystem::exists(mod.directory / ORDER_FILE)) {
+		std::filesystem::copy_file(mod.directory / ORDER_FILE, destination_folder.parent_path() / ORDER_FILE);
+	}
 }
 
 void fomod_process_cond_files(const FOMod &fomod, const std::vector<FOModFlag> &flag_list, std::vector<FOModFile> &pending_file_operations) {
